@@ -217,6 +217,9 @@
   var DEFAULT_PIN = '0000';
   var crewUnlocked = false;      // 앱을 다시 열면 다시 잠깁니다
   var pinTries = 0;
+  var pinLockUntil = 0;          // 이 시각까지는 입력을 받지 않습니다
+  var PIN_MAX_TRIES = 5;
+  var PIN_MAX_WAIT = 600000;     // 최대 10분
 
   function pinHash(pin) {
     // 저장소에 비밀번호를 그대로 두지 않으려고 섞어 둡니다.
@@ -785,7 +788,8 @@
     var pan = el('div', 'lockpan');
     pan.appendChild(el('div', 'lock-ico', '\uD83D\uDD12'));
     pan.appendChild(el('div', 'lock-t', '조 설정이 잠겨 있습니다'));
-    pan.appendChild(el('div', 'lock-b', '명단을 고치려면 비밀번호를 입력하세요.'));
+    pan.appendChild(el('div', 'lock-b',
+      '명단을 고치려면 비밀번호를 입력하세요. 고친 내용은 이 기기에만 적용됩니다.'));
 
     var inp = el('input', 'lock-in');
     inp.type = 'password';
@@ -800,16 +804,28 @@
     pan.appendChild(msg);
 
     function tryUnlock() {
+      var now = Date.now();
+      if (now < pinLockUntil) {
+        msg.textContent = Math.ceil((pinLockUntil - now) / 1000) + '초 후에 다시 시도하세요.';
+        return;
+      }
       var v = inp.value;
       if (!v) { msg.textContent = '비밀번호를 입력하세요.'; return; }
       if (pinOk(v)) {
-        crewUnlocked = true; pinTries = 0;
+        crewUnlocked = true; pinTries = 0; pinLockUntil = 0;
         renderCrewSet();
         toast('잠금을 해제했습니다');
       } else {
         pinTries++;
         inp.value = '';
-        msg.textContent = '비밀번호가 다릅니다.' + (pinTries >= 3 ? ' (' + pinTries + '회 틀림)' : '');
+        if (pinTries % PIN_MAX_TRIES === 0) {
+          // 5회마다 대기 시간을 두 배로 (30초 → 60초 → 120초 …, 최대 10분)
+          var wait = Math.min(30000 * Math.pow(2, pinTries / PIN_MAX_TRIES - 1), PIN_MAX_WAIT);
+          pinLockUntil = Date.now() + wait;
+          msg.textContent = pinTries + '회 틀렸습니다. ' + Math.round(wait / 1000) + '초 기다리세요.';
+        } else {
+          msg.textContent = '비밀번호가 다릅니다.' + (pinTries >= 3 ? ' (' + pinTries + '회 틀림)' : '');
+        }
         pan.classList.remove('shake');
         void pan.offsetWidth;                 // 애니메이션을 다시 트리거
         pan.classList.add('shake');
@@ -830,7 +846,7 @@
     }
     body.appendChild(pan);
     body.appendChild(el('p', 'note',
-      '잊어버렸다면 설정 → 앱 데이터 지우기로 초기화할 수 있습니다. ' +
+      '잊어버렸다면 브라우저 설정에서 이 사이트의 데이터를 지우면 0000 으로 돌아갑니다. ' +
       '다만 이 휴대폰에서 고친 명단도 함께 사라집니다.'));
   }
 

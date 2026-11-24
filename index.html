@@ -16,6 +16,11 @@
 <link rel="apple-touch-icon" href="./icons/icon-192.png">
 
 <link rel="manifest" href="./manifest.json">
+<!-- GitHub Pages 는 HTTP 헤더를 못 바꾸므로 meta 로 넣는다.
+     인라인 스크립트가 없고 innerHTML 을 안 쓰므로 심층 방어 목적이다.
+     frame-ancestors 는 meta 로 설정할 수 없어 클릭재킹은 막지 못한다. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <link rel="icon" href="./icons/icon-192.png">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">

@@ -1,7 +1,7 @@
 // 명단을 app.js(내장본) 와 crew.json(서버 원본) 사이에서 맞춘다.
 //
-//   node tools/sync-crew.js              app.js  ->  crew.json + wallpaper.py
-//   node tools/sync-crew.js --from-json  crew.json  ->  app.js + wallpaper.py
+//   node tools/sync-crew.js              app.js  ->  crew.json + wallpaper.py + widget.js
+//   node tools/sync-crew.js --from-json  crew.json  ->  app.js + wallpaper.py + widget.js
 //
 // 앱 안 관리자 화면에서 서버에 올리면 crew.json 만 바뀐다. 그 뒤에 기본
 // 방향으로 돌리면 올린 내용을 옛 app.js 로 덮어써 버린다. 그래서 crew.json
@@ -117,7 +117,31 @@ const re = /# FALLBACK:START[\s\S]*?# FALLBACK:END/;
 if (!re.test(wpSrc)) throw new Error('desktop/wallpaper.py 에서 FALLBACK 블록을 찾지 못했습니다.');
 fs.writeFileSync(wp, wpSrc.replace(re, lines.join('\n')), 'utf8');
 
+// widget.js 의 내장 명단(FALLBACK)도 같이 맞춘다.
+// 아이폰이 crew.json 을 못 받았을 때 이 값이 쓰인다. 예전에는 여기가
+// 동기화되지 않아 1·3공장이 비어 있고 상근 인원이 섞여 있었다.
+const wj = path.join(root, 'widget.js');
+const wjLines = [
+  '// FALLBACK:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.',
+  'const FALLBACK = {'
+];
+const wjTeams = Object.keys(finalCrews);
+wjTeams.forEach((t, i) => {
+  const f = finalCrews[t].factories || {};
+  const parts = Object.keys(f)
+    .map(pk => `${JSON.stringify(pk)}: ${JSON.stringify(f[pk] || [])}`)
+    .join(', ');
+  wjLines.push(`  ${t}: { leader: ${JSON.stringify(finalCrews[t].leader || '')}, ` +
+    `factories: { ${parts} } }${i < wjTeams.length - 1 ? ',' : ''}`);
+});
+wjLines.push('};', '// FALLBACK:END');
+
+const wjSrc = fs.readFileSync(wj, 'utf8');
+const wjRe = /\/\/ FALLBACK:START[\s\S]*?\/\/ FALLBACK:END/;
+if (!wjRe.test(wjSrc)) throw new Error('widget.js 에서 FALLBACK 블록을 찾지 못했습니다.');
+fs.writeFileSync(wj, wjSrc.replace(wjRe, wjLines.join('\n')), 'utf8');
+
 const total = Object.keys(finalCrews).reduce((n, t) =>
   n + Object.keys(finalCrews[t].factories).reduce((m, p) => m + finalCrews[t].factories[p].length, 0), 0);
-const what = fromJson ? 'app.js + wallpaper.py' : 'crew.json + wallpaper.py';
+const what = fromJson ? 'app.js + wallpaper.py + widget.js' : 'crew.json + wallpaper.py + widget.js';
 console.log(`${what} 갱신 완료 — seedVersion ${finalVersion}, 조장 ${Object.keys(finalCrews).length}명, 조원 ${total}명, 상근 ${finalStaff.length}명`);

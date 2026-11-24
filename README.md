@@ -118,11 +118,12 @@ GitHub 웹에서 `crew.json` 을 직접 고쳐도 됩니다.
 
 ## 홈 화면 위젯 (아이폰)
 
-`widget-loader.js` 를 Scriptable 앱에 한 번 붙여넣으면 홈/잠금 화면 위젯으로
+`widget.js` 를 Scriptable 앱에 붙여넣으면 홈/잠금 화면 위젯으로
 오늘 근무조를 볼 수 있습니다. 설치 방법은 [WIDGET.md](WIDGET.md) 참고.
 
-로더가 `widget.js` 와 `crew.json` 을 받아 쓰므로, 레이아웃이 바뀌든 명단이
-바뀌든 **다시 붙여넣을 필요가 없습니다.**
+위젯이 `crew.json` 을 직접 받으므로 **명단이 바뀌어도 다시 붙여넣을 필요가
+없습니다.** 다만 레이아웃이나 계산이 바뀌면 다시 붙여넣어야 합니다
+(예전의 자동 갱신 로더는 원격 코드를 `eval` 해서 보안상 제거했습니다).
 `crew.json` 은 `node tools/sync-crew.js` 로 `app.js` 의 `seedCrews()` 에서
 자동 생성합니다 — 손으로 고치지 마세요.
 

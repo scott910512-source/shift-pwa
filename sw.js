@@ -4,7 +4,7 @@
    갱신하려면 CACHE_VERSION 숫자를 올리세요.
    ============================================================ */
 
-var CACHE_VERSION = 'v20';
+var CACHE_VERSION = 'v21';
 var CACHE_NAME = 'shift-shell-' + CACHE_VERSION;
 var FONT_CACHE = 'shift-fonts-' + CACHE_VERSION;
 
@@ -82,11 +82,18 @@ self.addEventListener('fetch', function (event) {
   if (/\/crew\.json$/.test(url.pathname)) {
     event.respondWith(
       fetch(req, { cache: 'no-store' }).then(function (res) {
-        if (res && res.ok && res.type === 'basic') {
-          var copy = res.clone();
-          caches.open(CACHE_NAME).then(function (c) { c.put('./crew.json', copy); });
-        }
-        return res;
+        if (!(res && res.ok && res.type === 'basic')) return res;
+        // 관리자가 쉼표 하나 틀려도 200 으로 내려온다. 그걸 캐시에 담으면
+        // 그 기기는 오프라인에서 명단을 못 읽는다. 읽어보고 멀쩡할 때만 남긴다.
+        return res.clone().json().then(function (j) {
+          if (j && j.crews) {
+            caches.open(CACHE_NAME).then(function (c) {
+              c.put('./crew.json', new Response(JSON.stringify(j),
+                { headers: { 'Content-Type': 'application/json' } }));
+            });
+          }
+          return res;
+        }).catch(function () { return res; });   // 깨졌으면 지난 사본을 그대로 둔다
       }).catch(function () {
         return caches.match('./crew.json', { ignoreSearch: true }).then(function (hit) {
           return hit || new Response('', { status: 504, statusText: 'offline' });
