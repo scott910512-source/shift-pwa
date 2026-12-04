@@ -49,16 +49,32 @@ function normalizeCrew(raw) {
   return out;
 }
 
+// 받아둔 명단을 넣을 폴더. Scriptable 은 cacheDirectory() 를 주지만
+// 안드로이드 쪽 호환 앱에는 없는 경우가 있다. 차례로 시도하고, 전부
+// 없으면 null 을 돌려 저장만 건너뛴다 (명단 표시는 그대로 된다).
+function crewCachePath() {
+  let fm;
+  try { fm = FileManager.local(); } catch (e) { return null; }
+  for (const name of ["cacheDirectory", "temporaryDirectory", "documentsDirectory", "libraryDirectory"]) {
+    try {
+      const dir = fm[name] && fm[name]();
+      if (dir) return { fm, path: fm.joinPath(dir, CACHE_FILE) };
+    } catch (e) { /* 다음 후보 */ }
+  }
+  return null;
+}
+
 async function loadCrew() {
-  const fm = FileManager.local();
-  const path = fm.joinPath(fm.cacheDirectory(), CACHE_FILE);
+  const store = crewCachePath();
+  const fm = store && store.fm;
+  const path = store && store.path;
 
   try {                                   // 1) 최신 명단
     const req = new Request(CREW_URL + "?t=" + Date.now());
     req.timeoutInterval = 8;
     const json = await req.loadJSON();
     if (json && json.crews) {
-      try { fm.writeString(path, JSON.stringify(json)); } catch (e) {}
+      if (path) { try { fm.writeString(path, JSON.stringify(json)); } catch (e) {} }
       CREW = normalizeCrew(json.crews);
       CREW_SOURCE = "최신";
       return;
@@ -66,7 +82,7 @@ async function loadCrew() {
   } catch (e) { /* 오프라인 등 */ }
 
   try {                                   // 2) 마지막으로 받아둔 명단
-    if (fm.fileExists(path)) {
+    if (path && fm.fileExists(path)) {
       const json = JSON.parse(fm.readString(path));
       if (json && json.crews) {
         CREW = normalizeCrew(json.crews);
@@ -146,11 +162,25 @@ const C_LINE  = new Color("#2a3444");
 const C_LINE2 = new Color("#39445a");
 const C_DAY2  = new Color("#c9a25a");   // 2공장 숫자 표시
 
+// 글꼴. 호환 앱에는 mediumMonospacedSystemFont 같은 이름이 없을 수 있어
+// 차례로 시도한다. 전부 없으면 글꼴을 건드리지 않고 기본 글꼴로 둔다.
+function fontOf(size, opts) {
+  const names = opts.bold ? ["boldSystemFont", "semiboldSystemFont", "systemFont"]
+              : opts.mono ? ["mediumMonospacedSystemFont", "monospacedSystemFont", "systemFont"]
+              : ["systemFont"];
+  for (const n of names) {
+    try {
+      const f = Font[n] && Font[n](size);
+      if (f) return f;
+    } catch (e) { /* 다음 후보 */ }
+  }
+  return null;
+}
+
 function txt(stack, s, size, color, opts = {}) {
   const t = stack.addText(s);
-  t.font = opts.bold ? Font.boldSystemFont(size)
-         : opts.mono ? Font.mediumMonospacedSystemFont(size)
-         : Font.systemFont(size);
+  const f = fontOf(size, opts);
+  if (f) t.font = f;
   t.textColor = color;
   t.lineLimit = opts.lineLimit || 1;
   if (opts.minScale) t.minimumScaleFactor = opts.minScale;
@@ -264,7 +294,8 @@ function liveAgo(row, ts, f) {
   try {
     const d = row.addDate(new Date(ts));
     d.applyRelativeStyle();
-    d.font = Font.systemFont(f.meta);
+    const df = fontOf(f.meta, {});
+    if (df) d.font = df;
     d.textColor = C_DIM;
     return d;
   } catch (e) {
