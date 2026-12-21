@@ -29,9 +29,22 @@ const FALLBACK = {
   D: { leader: "김명수", factories: { "1": ["정경훈","정영훈","이원준"], "2": ["백정욱","김병섭","박상준"], "3": ["양진리","안윤철","김지용","황성호"] } }
 };
 // FALLBACK:END
+
+// 적용 예정 명단 — from 날짜(그날 포함)부터 위 FALLBACK 대신 쓴다.
+// SCHED:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.
+const SCHEDULE = [
+  { from: "2027-01-01", crews: {
+    A: { leader: "노용수", factories: { "1": ["김혁순","송상헌","이원준"], "2": ["안민호","진영욱","김재섭"], "3": ["김동희","안윤철","구태현","박현석"] } },
+    B: { leader: "조한석", factories: { "1": ["정경훈","송재익","정영훈"], "2": ["박광현","박성현","박상준"], "3": ["심민제","김석규","장주원","여형진"] } },
+    C: { leader: "김민규", factories: { "1": ["곽대력","어하진","전규석","김문수"], "2": ["백정욱","장예닮","최미권"], "3": ["양진리","민경찬","김지용","황성호"] } },
+    D: { leader: "김명수", factories: { "1": ["김태진","황영수","문정중"], "2": ["하형만","김병섭","이재서"], "3": ["김인회","곽정재","김병로","이현식"] } }
+  } }
+];
+// SCHED:END
 const PLANTS = ["1", "2", "3"];
 
 let CREW = FALLBACK;
+let CREW_SCHED = [];
 let CREW_SOURCE = "기본값";
 
 function normalizeCrew(raw) {
@@ -46,6 +59,41 @@ function normalizeCrew(raw) {
     }
     out[t] = { leader: String(src.leader == null ? "" : src.leader).trim(), factories };
   }
+  return out;
+}
+
+// "2027-01-01" → 그날 0시(UTC 기준 키). 형식이 틀리면 null.
+function dayKeyOfISO(v) {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(v == null ? "" : v).trim());
+  if (!m) return null;
+  const y = +m[1], mo = +m[2] - 1, d = +m[3];
+  const k = Date.UTC(y, mo, d), c = new Date(k);
+  if (c.getUTCFullYear() !== y || c.getUTCMonth() !== mo || c.getUTCDate() !== d) return null;
+  return k;
+}
+
+function normalizeSched(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const e of raw) {
+    if (!e || typeof e !== "object" || !e.crews) continue;
+    const key = dayKeyOfISO(e.from);
+    if (key == null) continue;
+    out.push({ key, crews: normalizeCrew(e.crews) });
+  }
+  out.sort((a, b) => a.key - b.key);
+  return out;
+}
+
+// 오늘(한국시간) 날짜 키
+function todayKeyNow() { const p = kstParts(); return Date.UTC(p.y, p.m, p.d); }
+
+// 그 날짜에 적용되는 명단. dk 를 안 주면 오늘 것.
+function crewsAt(dk) {
+  if (!CREW_SCHED.length) return CREW;
+  const k = (typeof dk === "number" && isFinite(dk)) ? dk : todayKeyNow();
+  let out = CREW;
+  for (const e of CREW_SCHED) { if (k >= e.key) out = e.crews; else break; }
   return out;
 }
 
@@ -76,6 +124,7 @@ async function loadCrew() {
     if (json && json.crews) {
       if (path) { try { fm.writeString(path, JSON.stringify(json)); } catch (e) {} }
       CREW = normalizeCrew(json.crews);
+      CREW_SCHED = normalizeSched(json.upcoming);
       CREW_SOURCE = "최신";
       return;
     }
@@ -86,6 +135,7 @@ async function loadCrew() {
       const json = JSON.parse(fm.readString(path));
       if (json && json.crews) {
         CREW = normalizeCrew(json.crews);
+        CREW_SCHED = normalizeSched(json.upcoming);
         CREW_SOURCE = "저장본";
         return;
       }
@@ -93,6 +143,7 @@ async function loadCrew() {
   } catch (e) { /* 아래로 */ }
 
   CREW = normalizeCrew(FALLBACK);         // 3) 내장 기본값
+  CREW_SCHED = normalizeSched(SCHEDULE);
   CREW_SOURCE = "기본값";
 }
 
@@ -147,8 +198,8 @@ function currentShift(now = Date.now()) {
            team: kind === "day" ? s.day : s.night };
 }
 
-const leaderOf = t => (CREW[t] && CREW[t].leader) || "";
-const membersOf = (t, p) => (CREW[t] && CREW[t].factories[p]) || [];
+const leaderOf = (t, dk) => { const c = crewsAt(dk); return (c[t] && c[t].leader) || ""; };
+const membersOf = (t, p, dk) => { const c = crewsAt(dk)[t]; return (c && c.factories[p]) || []; };
 
 // ---------- 색 ----------
 const C_BG    = new Color("#0e1218");
@@ -231,13 +282,13 @@ function plantMark(row, plant, f, big) {
 }
 
 // 공장 한 줄:  [1공장]  인재홍 주오빈 황서우 남기호
-function plantRow(col, team, plant, f) {
+function plantRow(col, team, plant, f, dk) {
   const row = col.addStack();
   row.centerAlignContent();
   row.spacing = 4;
   const big = (plant === BIG_PLANT);
   plantMark(row, plant, f, big);
-  const list = membersOf(team, plant);
+  const list = membersOf(team, plant, dk);
   const size = big ? f.nameBig : f.name;   // 2공장만 크게
   txt(row, list.length ? list.join(" ") : "미등록", size,
       list.length ? C_FG : C_DIM, { lineLimit: 1, minScale: 0.45 });
@@ -256,7 +307,7 @@ function shiftHead(col, kind, team, f, opts = {}) {
   symbol(row, isDay ? "sun.max.fill" : "moon.fill", f.icon, color);
   txt(row, isDay ? "주간" : "야간", f.kind, C_MUTE, { minScale: 0.7 });
   txt(row, team + "조", f.team, color, { bold: true, minScale: 0.7 });
-  const lead = leaderOf(team);
+  const lead = leaderOf(team, opts.dk);
   // 조장 이름이 "김…" 으로 잘리지 않도록 축소를 허용한다
   txt(row, lead || "미등록", f.leader, lead ? C_FG : C_DIM, { bold: true, minScale: 0.6 });
   row.addSpacer();
@@ -274,7 +325,7 @@ function shiftColumn(parent, kind, team, f, colW, opts = {}) {
   col.addSpacer(f.gapHead);
   PLANTS.forEach((p, i) => {
     if (i) col.addSpacer(f.gapRow);
-    plantRow(col, team, p, f);
+    plantRow(col, team, p, f, opts.dk);
   });
   return col;
 }
@@ -377,9 +428,9 @@ function buildWidget(family, now = Date.now()) {
     top.spacing = 5;
     liveAgo(top, now, f);
     w.addSpacer(7);
-    shiftHead(w, "day", dayS.day, f, { now: cur.kind === "day" });
+    shiftHead(w, "day", dayS.day, f, { now: cur.kind === "day", dk: tKey });
     w.addSpacer(5);
-    shiftHead(w, "night", nightS.night, f, { now: cur.kind === "night" });
+    shiftHead(w, "night", nightS.night, f, { now: cur.kind === "night", dk: nightKey });
     w.addSpacer();
     const off = w.addStack();
     off.centerAlignContent();
@@ -404,11 +455,11 @@ function buildWidget(family, now = Date.now()) {
   const gap = f.gap;
   const colW = Math.max(120, Math.floor((widgetWidth(family) - (pad + 1) * 2 - gap * 2 - 1) / 2));
 
-  shiftColumn(body, "day", dayS.day, f, colW, { now: cur.kind === "day" });
+  shiftColumn(body, "day", dayS.day, f, colW, { now: cur.kind === "day", dk: tKey });
   body.addSpacer(gap);
   divider(body, f.divH);
   body.addSpacer(gap);
-  shiftColumn(body, "night", nightS.night, f, colW, { now: cur.kind === "night" });
+  shiftColumn(body, "night", nightS.night, f, colW, { now: cur.kind === "night", dk: nightKey });
   body.addSpacer();
 
   // 새벽 안내는 세로 여유가 있는 큰 위젯에서만. medium 에 넣으면 높이를 넘겨
@@ -459,5 +510,6 @@ Script.complete();
 // 테스트용 훅 (Scriptable 동작에는 영향 없음)
 if (typeof globalThis !== "undefined") {
   globalThis.__SHIFT_WIDGET__ = { shiftOf, currentShift, buildWidget, loadCrew,
-    normalizeCrew, getCrew: () => CREW, getSource: () => CREW_SOURCE };
+    normalizeCrew, normalizeSched, crewsAt, membersOf, leaderOf,
+    getCrew: () => CREW, getSched: () => CREW_SCHED, getSource: () => CREW_SOURCE };
 }

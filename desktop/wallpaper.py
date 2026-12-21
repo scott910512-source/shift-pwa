@@ -127,6 +127,41 @@ FALLBACK = {
 }
 # FALLBACK:END
 
+# 적용 예정 명단 — from 날짜(그날 포함)부터 위 FALLBACK 대신 쓴다.
+# 그래서 명단을 미리 넣어도 그 전 날짜 근무표는 바뀌지 않는다.
+# SCHED:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.
+SCHEDULE = [
+  {"from": "2027-01-01", "crews": {
+    "A": {"leader": "노용수", "factories": {
+      "1": ["김혁순", "송상헌", "이원준"],
+      "2": ["안민호", "진영욱", "김재섭"],
+      "3": ["김동희", "안윤철", "구태현", "박현석"]
+    }},
+    "B": {"leader": "조한석", "factories": {
+      "1": ["정경훈", "송재익", "정영훈"],
+      "2": ["박광현", "박성현", "박상준"],
+      "3": ["심민제", "김석규", "장주원", "여형진"]
+    }},
+    "C": {"leader": "김민규", "factories": {
+      "1": ["곽대력", "어하진", "전규석", "김문수"],
+      "2": ["백정욱", "장예닮", "최미권"],
+      "3": ["양진리", "민경찬", "김지용", "황성호"]
+    }},
+    "D": {"leader": "김명수", "factories": {
+      "1": ["김태진", "황영수", "문정중"],
+      "2": ["하형만", "김병섭", "이재서"],
+      "3": ["김인회", "곽정재", "김병로", "이현식"]
+    }}
+  }}
+]
+# SCHED:END
+
+
+def _fallback():
+    d = dict(FALLBACK)
+    d["upcoming"] = SCHEDULE
+    return d
+
 
 def cache_path():
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
@@ -135,9 +170,9 @@ def cache_path():
     return os.path.join(d, "crew.json")
 
 
-def normalize(raw):
+def _norm_crews(src):
     crews = {}
-    src = (raw or {}).get("crews") or {}
+    src = src or {}
     for t in TEAMS:
         c = src.get(t) or {}
         fx = c.get("factories") or {}
@@ -146,8 +181,34 @@ def normalize(raw):
             "factories": {p: [str(x).strip() for x in (fx.get(p) or []) if str(x).strip()]
                           for p in PLANTS},
         }
-    staff = [str(x).strip() for x in ((raw or {}).get("staff") or []) if str(x).strip()]
-    return {"crews": crews, "staff": staff}
+    return crews
+
+
+def normalize(raw):
+    raw = raw or {}
+    sched = []
+    for e in (raw.get("upcoming") or []):
+        if not isinstance(e, dict) or not e.get("crews"):
+            continue
+        try:
+            d = _dt.date.fromisoformat(str(e.get("from") or "").strip())
+        except Exception:
+            continue                      # 날짜가 이상하면 그 항목은 버린다
+        sched.append({"from": d, "crews": _norm_crews(e["crews"])})
+    sched.sort(key=lambda x: x["from"])
+    staff = [str(x).strip() for x in (raw.get("staff") or []) if str(x).strip()]
+    return {"crews": _norm_crews(raw.get("crews")), "staff": staff, "sched": sched}
+
+
+def crews_at(crew, d):
+    """그 날짜에 적용되는 명단. 지난 날짜는 그때 명단이 그대로 나온다."""
+    out = crew["crews"]
+    for e in crew.get("sched") or []:
+        if d >= e["from"]:
+            out = e["crews"]
+        else:
+            break
+    return out
 
 
 def has_names(crew):
@@ -158,7 +219,7 @@ def has_names(crew):
 def load_crew(url, online=USE_NETWORK):
     """내장 명단을 쓴다. --online 일 때만 최신 → 저장본 → 내장 순으로 시도한다."""
     if not online:
-        return normalize(FALLBACK), "내장"
+        return normalize(_fallback()), "내장"
     path = cache_path()
     try:
         if url.startswith(("http://", "https://")):
@@ -185,7 +246,7 @@ def load_crew(url, online=USE_NETWORK):
             return got, "저장본"
     except Exception:
         pass
-    return normalize(FALLBACK), "내장"
+    return normalize(_fallback()), "내장"
 
 
 # ───────────────────────────────── 글꼴 ─────────────────────────────────
@@ -622,8 +683,9 @@ def build_image(view, crew, size, fonts, source, icon_cols=ICON_COLS, scale=SCAL
     team_h = (inner - staff_h - S(14) - S(10) * 4) // 4     # 조마다 같은 높이로 나눈다
     team_h = max(S(104), team_h)
 
+    today_crews = crews_at(crew, view["date"])
     for t in TEAMS:
-        c = crew["crews"][t]
+        c = today_crews[t]
         on = live.get(t)
         glass(img, (rx, ry, rx + rw, ry + team_h), S(10), alpha=215, blur=8,
               edge=50, tint=CARD if on else CARD2)
@@ -698,7 +760,8 @@ def build_image(view, crew, size, fonts, source, icon_cols=ICON_COLS, scale=SCAL
     def shift_card(cx_, kind, team):
         is_day = kind == "day"
         col = DAY_C if is_day else NIGHT_C
-        c = crew["crews"][team]
+        # 야간은 어제 시작분일 수 있으므로 그 날짜 명단을 쓴다
+        c = crews_at(crew, view["date"] if is_day else view["night_date"])[team]
         glass(img, (cx_, cy_, cx_ + cwid, cy_ + ch_), S(12), alpha=220, blur=8,
               edge=60, tint=CARD)
         d2 = ImageDraw.Draw(img)

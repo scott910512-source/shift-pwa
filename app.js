@@ -73,7 +73,7 @@
      명단을 바꿔 배포할 때는 SEED_VERSION 을, 공지를 바꿀 때는
      NOTICES 만 고치고 sw.js 의 CACHE_VERSION 을 올린다. */
 
-  var SEED_VERSION = 11;
+  var SEED_VERSION = 12;
 
   function seedCrews() {
     // 조직도 기준. 각 공장 안의 순서는 Board → Field 1 → Field 2 → Field 3.
@@ -116,6 +116,54 @@
     };
   }
 
+  /* ---------- 적용 예정 명단 ----------
+     from 날짜(그날 포함)부터 아래 명단이 쓰인다. 그 전 날짜는 위 seedCrews() 가 그대로 쓰인다.
+     그래서 명단을 미리 넣어도 지난 근무표는 바뀌지 않는다. */
+  // SCHED:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.
+  function seedSched() {
+    return [
+      {
+        from: '2027-01-01',
+        note: '2027년 교대조 전체 개편 (교대조장은 조 유지)',
+        crews: {
+          A: {
+            leader: '노용수',
+            factories: {
+              '1': ['김혁순', '송상헌', '이원준'],
+              '2': ['안민호', '진영욱', '김재섭'],
+              '3': ['김동희', '안윤철', '구태현', '박현석']
+            }
+          },
+          B: {
+            leader: '조한석',
+            factories: {
+              '1': ['정경훈', '송재익', '정영훈'],
+              '2': ['박광현', '박성현', '박상준'],
+              '3': ['심민제', '김석규', '장주원', '여형진']
+            }
+          },
+          C: {
+            leader: '김민규',
+            factories: {
+              '1': ['곽대력', '어하진', '전규석', '김문수'],
+              '2': ['백정욱', '장예닮', '최미권'],
+              '3': ['양진리', '민경찬', '김지용', '황성호']
+            }
+          },
+          D: {
+            leader: '김명수',
+            factories: {
+              '1': ['김태진', '황영수', '문정중'],
+              '2': ['하형만', '김병섭', '이재서'],
+              '3': ['김인회', '곽정재', '김병로', '이현식']
+            }
+          }
+        }
+      }
+    ];
+  }
+  // SCHED:END
+
   // 상근 인원 — 교대를 돌지 않으므로 A~D 조 명단과 분리해서 둔다.
   // 조 설정에서 편집하지 않고 배포 값만 쓴다.
   var STAFF = ['방우석', '류인환', '우두형', '고형진', '고현석', '김윤종', '김동주'];
@@ -142,7 +190,8 @@
     SERVER = {
       seedVersion: (typeof j.seedVersion === 'number') ? j.seedVersion : SEED_VERSION,
       updatedAt: String(j.updatedAt || ''),
-      crews: normalize({ crews: j.crews }).crews,
+      crews: normCrews(j.crews),
+      sched: normSched(j.upcoming),
       staff: Object.prototype.toString.call(j.staff) === '[object Array]'
         ? j.staff.map(function (x) { return String(x == null ? '' : x).trim(); })
             .filter(Boolean)
@@ -153,8 +202,8 @@
 
   // crew.json 의 내용 지문. 관리자가 버전 올리는 것을 잊어도
   // 명단이 한 글자라도 바뀌면 값이 달라져서 모든 기기가 알아챈다.
-  function stampOf(crews, staff) {
-    var str = JSON.stringify(crews) + '|' + JSON.stringify(staff);
+  function stampOf(crews, staff, sched) {
+    var str = JSON.stringify(crews) + '|' + JSON.stringify(staff) + '|' + JSON.stringify(sched || []);
     var a = 0x811c9dc5;
     for (var i = 0; i < str.length; i++) {
       a = ((a ^ str.charCodeAt(i)) * 0x01000193) >>> 0;
@@ -162,7 +211,8 @@
     return a.toString(16);
   }
   function serverStamp() {
-    return SERVER ? stampOf(SERVER.crews, SERVER.staff) : stampOf(seedCrews(), STAFF);
+    return SERVER ? stampOf(SERVER.crews, SERVER.staff, SERVER.sched)
+                  : stampOf(seedCrews(), STAFF, normSched(seedSched()));
   }
 
   function serverSeedVersion() { return SERVER ? SERVER.seedVersion : SEED_VERSION; }
@@ -170,6 +220,9 @@
     return SERVER ? normalize({ crews: SERVER.crews }).crews : seedCrews();
   }
   function serverStaff() { return SERVER ? SERVER.staff : STAFF; }
+  function serverSched() {
+    return SERVER ? normSched(SERVER.sched) : normSched(seedSched());
+  }
 
   // 받아오기. 실패해도 저장본이나 내장본으로 돌아간다.
   function fetchServerCrew(done) {
@@ -195,6 +248,15 @@
 
   // 공지사항 — 여기에 추가하고 배포하면 모든 사람에게 보인다.
   var NOTICES = [
+    {
+      date: '2026.12.21',
+      title: '2027년 1월 1일부터 교대조가 바뀝니다',
+      body: '1월 1일 근무부터 새 명단이 적용됩니다.\n' +
+            '교대조장(보드)은 지금 조를 그대로 유지합니다.\n' +
+            '12월 31일까지는 지금 명단 그대로입니다. 달력에서 지난 날짜를 열면\n' +
+            '그때 명단이 그대로 나오니 예전 근무표는 바뀌지 않습니다.\n' +
+            '앱과 휴대폰 위젯은 1월 1일에 저절로 바뀝니다.'
+    },
     {
       date: '2026.08.29',
       title: '근무표 앱 사용 안내',
@@ -246,21 +308,24 @@
   function defaults() {
     return {
       version: 1, seedVersion: SEED_VERSION, edited: false, srvStamp: '',
-      crews: seedCrews(), settings: { theme: 'dark', pin: pinHash(DEFAULT_PIN) }
+      crews: seedCrews(), sched: normSched(seedSched()),
+      settings: { theme: 'dark', pin: pinHash(DEFAULT_PIN) }
     };
   }
 
-  function normalize(raw) {
-    if (!raw || typeof raw !== 'object') return defaults();
-    var out = {
-      version: 1,
-      seedVersion: (typeof raw.seedVersion === 'number' && isFinite(raw.seedVersion)) ? raw.seedVersion : 0,
-      edited: raw.edited === true,
-      srvStamp: (typeof raw.srvStamp === 'string') ? raw.srvStamp : '',
-      crews: {},
-      settings: { theme: 'dark', pin: pinHash(DEFAULT_PIN) }
-    };
-    var rc = (raw.crews && typeof raw.crews === 'object') ? raw.crews : {};
+  // '2027-01-01' → 그날 0시(UTC 기준 키). 형식이 틀리면 null.
+  function dayKeyOfISO(v) {
+    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(v == null ? '' : v).trim());
+    if (!m) return null;
+    var y = +m[1], mo = +m[2] - 1, d = +m[3];
+    var k = Date.UTC(y, mo, d), c = new Date(k);
+    if (c.getUTCFullYear() !== y || c.getUTCMonth() !== mo || c.getUTCDate() !== d) return null;
+    return k;
+  }
+
+  function normCrews(rc) {
+    rc = (rc && typeof rc === 'object') ? rc : {};
+    var crews = {};
     for (var i = 0; i < TEAMS.length; i++) {
       var t = TEAMS[i];
       var src = (rc[t] && typeof rc[t] === 'object') ? rc[t] : {};
@@ -276,8 +341,42 @@
         }
         factories[pk] = clean;
       }
-      out.crews[t] = { leader: String(src.leader == null ? '' : src.leader).trim(), factories: factories };
+      crews[t] = { leader: String(src.leader == null ? '' : src.leader).trim(), factories: factories };
     }
+    return crews;
+  }
+
+  // 적용 예정 명단 목록. 날짜가 이상하면 버린다. 날짜 오름차순으로 정리한다.
+  function normSched(raw) {
+    if (Object.prototype.toString.call(raw) !== '[object Array]') return [];
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      var e = raw[i];
+      if (!e || typeof e !== 'object' || !e.crews) continue;
+      var key = dayKeyOfISO(e.from);
+      if (key == null) continue;
+      out.push({
+        from: String(e.from).trim(), key: key,
+        note: String(e.note == null ? '' : e.note).trim(),
+        crews: normCrews(e.crews)
+      });
+    }
+    out.sort(function (a, b) { return a.key - b.key; });
+    return out;
+  }
+
+  function normalize(raw) {
+    if (!raw || typeof raw !== 'object') return defaults();
+    var out = {
+      version: 1,
+      seedVersion: (typeof raw.seedVersion === 'number' && isFinite(raw.seedVersion)) ? raw.seedVersion : 0,
+      edited: raw.edited === true,
+      srvStamp: (typeof raw.srvStamp === 'string') ? raw.srvStamp : '',
+      crews: {}, sched: [],
+      settings: { theme: 'dark', pin: pinHash(DEFAULT_PIN) }
+    };
+    out.crews = normCrews(raw.crews);
+    out.sched = normSched(raw.sched);
     var th = raw.settings && raw.settings.theme;
     out.settings.theme = (th === 'light' || th === 'auto') ? th : 'dark';
     var pn = raw.settings && raw.settings.pin;
@@ -310,6 +409,7 @@
     if (DATA.srvStamp === st) return;              // 이미 같은 명단이다
     if (!DATA.edited) {
       DATA.crews = serverCrews();
+      DATA.sched = serverSched();
       DATA.seedVersion = serverSeedVersion();
       DATA.srvStamp = st;
       saveStore();
@@ -320,6 +420,7 @@
   }
   function adoptSeed() {
     DATA.crews = serverCrews();
+    DATA.sched = serverSched();
     DATA.seedVersion = serverSeedVersion();
     DATA.srvStamp = serverStamp();
     DATA.edited = false;
@@ -328,15 +429,46 @@
     seedUpdateAvailable = false;
     homeSig = '';
   }
-  function leaderOf(t) { return (DATA.crews[t] && DATA.crews[t].leader) || ''; }
-  function membersOf(t, pk) {
-    var c = DATA.crews[t];
+  /* ---- 날짜별 명단 ----
+     dk 를 주면 그 날짜에 적용되는 명단을, 안 주면 오늘 명단을 쓴다.
+     달력에서 지난 날짜를 열면 그때 명단이 그대로 나온다. */
+  function crewsAt(dk) {
+    var list = DATA.sched;
+    if (!list || !list.length) return DATA.crews;
+    var k = (typeof dk === 'number' && isFinite(dk)) ? dk : todayKey();
+    var out = DATA.crews;
+    for (var i = 0; i < list.length; i++) {
+      if (k >= list[i].key) out = list[i].crews; else break;
+    }
+    return out;
+  }
+  // 오늘 적용 중인 명단이 어느 것인지 (-1 = 기본 명단)
+  function activeIndex() {
+    var list = DATA.sched || [], k = todayKey(), idx = -1;
+    for (var i = 0; i < list.length; i++) { if (k >= list[i].key) idx = i; else break; }
+    return idx;
+  }
+  function activeCrews() { var i = activeIndex(); return i < 0 ? DATA.crews : DATA.sched[i].crews; }
+  function setActiveCrews(c) {
+    var i = activeIndex();
+    if (i < 0) DATA.crews = c; else DATA.sched[i].crews = c;
+  }
+  // 아직 오지 않은 명단 변경 (조 설정 화면 안내용)
+  function nextSched() {
+    var list = DATA.sched || [], k = todayKey();
+    for (var i = 0; i < list.length; i++) { if (list[i].key > k) return list[i]; }
+    return null;
+  }
+
+  function leaderOf(t, dk) { var c = crewsAt(dk); return (c[t] && c[t].leader) || ''; }
+  function membersOf(t, pk, dk) {
+    var c = crewsAt(dk)[t];
     return (c && c.factories && c.factories[pk]) || [];
   }
-  function countOf(t) {
-    return PLANTS.reduce(function (n, p) { return n + membersOf(t, p.key).length; }, 0);
+  function countOf(t, dk) {
+    return PLANTS.reduce(function (n, p) { return n + membersOf(t, p.key, dk).length; }, 0);
   }
-  function deepCopyCrews() { return normalize({ crews: DATA.crews }).crews; }
+  function deepCopyCrews(src) { return normCrews(src || activeCrews()); }
 
   /* ========== DOM 유틸 ========== */
 
@@ -425,10 +557,10 @@
   }
 
   // 공장 3열 (1공장 · 2공장 · 3공장 가로 배치)
-  function buildPlantCols(team) {
+  function buildPlantCols(team, dk) {
     var wrap = el('div', 'wb-plants');
     PLANTS.forEach(function (p) {
-      var list = membersOf(team, p.key);
+      var list = membersOf(team, p.key, dk);
       var col = el('div', 'pcol');
       var t = el('div', 'pt');
       t.appendChild(el('span', null, p.label));
@@ -471,11 +603,11 @@
 
     var lead = el('div', 'wb-lead');
     lead.appendChild(el('span', 'k', '교대조장'));
-    var ln = leaderOf(team);
+    var ln = leaderOf(team, opt.dk);
     lead.appendChild(ln ? el('span', 'v sel', ln) : el('span', 'v none', '미등록'));
     bl.appendChild(lead);
 
-    bl.appendChild(buildPlantCols(team));
+    bl.appendChild(buildPlantCols(team, opt.dk));
     return bl;
   }
 
@@ -498,17 +630,20 @@
     nowBox.appendChild(el('span', 't', cur.team));
     nowBox.appendChild(el('span', null, cur.kind === 'day' ? '주간' : '야간'));
 
-    var sig = [tKey, nightKey, cur.kind, JSON.stringify(DATA.crews)].join('|');
+    var sig = [tKey, nightKey, cur.kind,
+               JSON.stringify(crewsAt(tKey)), JSON.stringify(crewsAt(nightKey))].join('|');
     if (!force && sig === homeSig) return;
     homeSig = sig;
 
     var box = $('homeCards');
     clear(box);
     box.appendChild(buildShiftBlock('day', dayS.day, dayS.nth, {
+      dk: tKey,
       now: cur.kind === 'day',
       startNote: cur.kind === 'day' ? '' : '08:00 시작'
     }));
     box.appendChild(buildShiftBlock('night', nightS.night, nightS.nth, {
+      dk: nightKey,
       now: cur.kind === 'night',
       startNote: cur.kind === 'night' ? '' : '20:00 시작',
       note: cur.dawn ? ('어제 ' + fmtMDShort(nightKey) + ' 20:00 시작 · 오늘 08:00 종료') : ''
@@ -605,7 +740,7 @@
 
   var sheetKey = null, sheetOpen = false;
 
-  function buildSheetBlock(kind, team) {
+  function buildSheetBlock(kind, team, dk) {
     var isDay = kind === 'day';
     var bl = el('section', 'wblock ' + (isDay ? 'day' : 'night'));
 
@@ -622,11 +757,11 @@
 
     var lead = el('div', 'wb-lead');
     lead.appendChild(el('span', 'k', '교대조장'));
-    var ln = leaderOf(team);
+    var ln = leaderOf(team, dk);
     lead.appendChild(ln ? el('span', 'v sel', ln) : el('span', 'v none', '미등록'));
     bl.appendChild(lead);
 
-    bl.appendChild(buildPlantCols(team));
+    bl.appendChild(buildPlantCols(team, dk));
     return bl;
   }
 
@@ -636,8 +771,8 @@
     var body = $('sheetBody');
     clear(body);
     var wrap = el('div', 'wblocks');
-    wrap.appendChild(buildSheetBlock('day', s.day));
-    wrap.appendChild(buildSheetBlock('night', s.night));
+    wrap.appendChild(buildSheetBlock('day', s.day, sheetKey));
+    wrap.appendChild(buildSheetBlock('night', s.night, sheetKey));
     body.appendChild(wrap);
     var off = el('div', 'offbar');
     off.appendChild(el('span', 'k', '휴무 조'));
@@ -699,12 +834,22 @@
       var role = (t === dayS.day) ? 'day' : (t === nightS.night ? 'night' : 'off');
       var r = el('div', 'trow ' + role);
       r.appendChild(el('span', 'tt', t));
-      var ln = leaderOf(t);
-      r.appendChild(el('span', 'tn', (ln ? ln + ' · ' : '') + '조원 ' + countOf(t) + '명'));
+      var ln = leaderOf(t, tKey);
+      r.appendChild(el('span', 'tn', (ln ? ln + ' · ' : '') + '조원 ' + countOf(t, tKey) + '명'));
       r.appendChild(el('span', 'tb', role === 'day' ? '주간' : role === 'night' ? '야간' : '휴무'));
       panel.appendChild(r);
     });
     box.appendChild(panel);
+
+    // 명단이 바뀌는 날이 정해져 있으면 누구나 보이게 알린다 (조 설정은 잠겨 있다)
+    var ns = nextSched();
+    if (ns) {
+      var sp2 = partsOfKey(ns.key);
+      var d = Math.round((ns.key - tKey) / DAY);
+      box.appendChild(el('div', 'srv-next',
+        (sp2.y + '.' + (sp2.m + 1) + '.' + sp2.d) + ' 부터 새 명단으로 바뀝니다' +
+        (d > 0 ? ' (' + d + '일 남음)' : '')));
+    }
 
     var seg = $('statusSeg');
     clear(seg);
@@ -864,6 +1009,14 @@
       'v' + serverSeedVersion() + ' · ' + when +
       (DATA.edited ? ' · 이 기기에서 수정됨' : ' · 서버와 같음')));
 
+    var nx = nextSched();
+    if (nx) {
+      var p = partsOfKey(nx.key);
+      box.appendChild(el('div', 'srv-next',
+        (p.y + '년 ' + (p.m + 1) + '월 ' + p.d + '일') + '부터 새 명단으로 바뀝니다' +
+        (nx.note ? ' — ' + nx.note : '')));
+    }
+
     var rb = el('button', 'btn sm wide', '서버에서 다시 받기');
     rb.type = 'button';
     rb.addEventListener('click', function () {
@@ -898,6 +1051,14 @@
     body.appendChild(lockbar);
 
     body.appendChild(serverInfoBox());
+
+    var nxt = nextSched();
+    if (nxt) {
+      var np = partsOfKey(nxt.key);
+      body.appendChild(el('p', 'note',
+        '아래에서 고치는 것은 ' + (np.y + '.' + (np.m + 1) + '.' + np.d) + ' 전까지 쓰는 명단입니다. ' +
+        '그날부터는 새 명단으로 자동으로 바뀝니다. 달력에서 지난 날짜를 열면 그때 명단이 그대로 나옵니다.'));
+    }
 
     if (seedUpdateAvailable) {
       var nb = el('div', 'notice');
@@ -1019,7 +1180,7 @@
     var save = el('button', 'btn pri wide', '저장');
     save.type = 'button';
     save.addEventListener('click', function () {
-      DATA.crews = normalize({ crews: draft }).crews;
+      setActiveCrews(normCrews(draft));
       DATA.edited = true;
       DATA.seedVersion = serverSeedVersion();
       DATA.srvStamp = serverStamp();     // 이 서버 명단은 봤고, 내 것을 쓰기로 했다
@@ -1211,7 +1372,7 @@
     var eb = el('div', 'panel-b');
     var ta = el('textarea', 'inp');
     ta.readOnly = true;
-    ta.value = JSON.stringify({ version: 1, crews: DATA.crews }, null, 2);
+    ta.value = JSON.stringify({ version: 1, crews: DATA.crews, sched: DATA.sched }, null, 2);
     ta.setAttribute('aria-label', '백업 데이터');
     eb.appendChild(ta);
     var er = el('div', 'btn-row');
@@ -1276,7 +1437,9 @@
       try { parsed = JSON.parse(txt); } catch (e) { toast('JSON 형식이 아닙니다'); return; }
       if (!requireUnlock()) return;
       if (!window.confirm('현재 명단을 백업 내용으로 덮어씁니다. 계속할까요?')) return;
-      DATA.crews = normalize({ crews: parsed.crews || parsed }).crews;
+      var nz = normalize({ crews: parsed.crews || parsed, sched: parsed.sched });
+      DATA.crews = nz.crews;
+      DATA.sched = nz.sched;
       DATA.edited = true;
       DATA.seedVersion = serverSeedVersion();
       DATA.srvStamp = serverStamp();
@@ -1469,6 +1632,8 @@
 
     window.SHIFT = {
       shiftOf: shiftOf, runSelfTest: runSelfTest, keyOf: keyOf, currentShift: currentShift,
+      todayKey: todayKey, crewsAt: crewsAt, membersOf: membersOf, leaderOf: leaderOf,
+      nextSched: nextSched, sched: function () { return DATA.sched; },
       data: function () { return DATA; }, go: go, openSheet: openSheet,
       seedVersion: SEED_VERSION, adoptSeed: adoptSeed,
       staff: function () { return serverStaff(); },

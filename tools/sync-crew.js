@@ -28,6 +28,112 @@ if (end < 0) throw new Error('seedCrews() 본문을 파싱하지 못했습니다
 const seedCrews = new Function('return (' + src.slice(start, end) + ')')();
 const crews = seedCrews();
 
+// 적용 예정 명단(seedSched) 도 같이 읽는다. 없으면 빈 목록으로 둔다.
+function extractFn(name) {
+  const st = src.indexOf('function ' + name + '()');
+  if (st < 0) return null;
+  const op = src.indexOf('{', st);
+  let d = 0, en = -1;
+  for (let i = op; i < src.length; i++) {
+    if (src[i] === '{') d++;
+    else if (src[i] === '}') { d--; if (d === 0) { en = i + 1; break; } }
+  }
+  if (en < 0) return null;
+  return new Function('return (' + src.slice(st, en) + ')')();
+}
+const seedSchedFn = extractFn('seedSched');
+const sched = seedSchedFn ? seedSchedFn() : [];
+
+/* ---- 적용 예정 명단 블록 만들기 (세 파일 형식이 서로 다르다) ---- */
+const jq = x => "'" + String(x == null ? '' : x).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+
+function appSchedBlock(list) {
+  const L = ['  // SCHED:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.',
+             '  function seedSched() {'];
+  if (!list.length) { L.push('    return [];'); }
+  else {
+    L.push('    return [');
+    list.forEach((e, i) => {
+      L.push('      {');
+      L.push('        from: ' + jq(e.from) + ',');
+      L.push('        note: ' + jq(e.note || '') + ',');
+      L.push('        crews: {');
+      const ts = Object.keys(e.crews);
+      ts.forEach((t, ti) => {
+        const c = e.crews[t] || {}, f = c.factories || {};
+        L.push('          ' + t + ': {');
+        L.push('            leader: ' + jq(c.leader || '') + ',');
+        L.push('            factories: {');
+        const ps = Object.keys(f);
+        ps.forEach((pk, j) => {
+          L.push('              ' + jq(pk) + ': [' + (f[pk] || []).map(jq).join(', ') + ']' + (j < ps.length - 1 ? ',' : ''));
+        });
+        L.push('            }');
+        L.push('          }' + (ti < ts.length - 1 ? ',' : ''));
+      });
+      L.push('        }');
+      L.push('      }' + (i < list.length - 1 ? ',' : ''));
+    });
+    L.push('    ];');
+  }
+  L.push('  }', '  // SCHED:END');
+  return L.join('\n');
+}
+
+function pySchedBlock(list) {
+  const L = ['# SCHED:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.'];
+  if (!list.length) { L.push('SCHEDULE = []'); }
+  else {
+    L.push('SCHEDULE = [');
+    list.forEach((e, i) => {
+      L.push('  {"from": ' + JSON.stringify(e.from) + ', "crews": {');
+      const ts = Object.keys(e.crews);
+      ts.forEach((t, ti) => {
+        const c = e.crews[t] || {}, f = c.factories || {};
+        L.push('    ' + JSON.stringify(t) + ': {"leader": ' + JSON.stringify(c.leader || '') + ', "factories": {');
+        const ps = Object.keys(f);
+        ps.forEach((pk, j) => {
+          // wallpaper.py 쪽 FALLBACK 과 같은 모양으로 (쉼표 뒤 한 칸)
+          const arr = JSON.stringify(f[pk] || []).replace(/","/g, '", "');
+          L.push('      ' + JSON.stringify(pk) + ': ' + arr + (j < ps.length - 1 ? ',' : ''));
+        });
+        L.push('    }}' + (ti < ts.length - 1 ? ',' : ''));
+      });
+      L.push('  }}' + (i < list.length - 1 ? ',' : ''));
+    });
+    L.push(']');
+  }
+  L.push('# SCHED:END');
+  return L.join('\n');
+}
+
+function wjSchedBlock(list) {
+  const L = ['// SCHED:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.'];
+  if (!list.length) { L.push('const SCHEDULE = [];'); }
+  else {
+    L.push('const SCHEDULE = [');
+    list.forEach((e, i) => {
+      L.push('  { from: ' + JSON.stringify(e.from) + ', crews: {');
+      const ts = Object.keys(e.crews);
+      ts.forEach((t, ti) => {
+        const c = e.crews[t] || {}, f = c.factories || {};
+        const parts = Object.keys(f).map(pk => JSON.stringify(pk) + ': ' + JSON.stringify(f[pk] || [])).join(', ');
+        L.push('    ' + t + ': { leader: ' + JSON.stringify(c.leader || '') + ', factories: { ' + parts + ' } }' +
+               (ti < ts.length - 1 ? ',' : ''));
+      });
+      L.push('  } }' + (i < list.length - 1 ? ',' : ''));
+    });
+    L.push('];');
+  }
+  L.push('// SCHED:END');
+  return L.join('\n');
+}
+
+function swapBlock(text, re, block, where) {
+  if (!re.test(text)) throw new Error(where + ' 에서 SCHED 블록을 찾지 못했습니다.');
+  return text.replace(re, block);
+}
+
 const vm = src.match(/var\s+SEED_VERSION\s*=\s*(\d+)/);
 const seedVersion = vm ? Number(vm[1]) : 1;
 
@@ -40,6 +146,7 @@ let onDisk = null;
 try { onDisk = JSON.parse(fs.readFileSync(CREW, 'utf8')); } catch (e) { onDisk = null; }
 
 let finalCrews = crews;
+let finalSched = sched;
 let finalStaff = staff;
 let finalVersion = seedVersion;
 let updatedAt = new Date().toISOString().slice(0, 10);
@@ -47,6 +154,7 @@ let updatedAt = new Date().toISOString().slice(0, 10);
 if (fromJson) {
   if (!onDisk || !onDisk.crews) throw new Error('crew.json 을 읽지 못했습니다.');
   finalCrews = onDisk.crews;
+  finalSched = Array.isArray(onDisk.upcoming) ? onDisk.upcoming : [];
   finalStaff = Array.isArray(onDisk.staff) ? onDisk.staff : staff;
   finalVersion = typeof onDisk.seedVersion === 'number' ? onDisk.seedVersion : seedVersion;
   updatedAt = onDisk.updatedAt || updatedAt;
@@ -80,6 +188,7 @@ if (fromJson) {
   next = next.replace(/var\s+SEED_VERSION\s*=\s*\d+/, `var SEED_VERSION = ${finalVersion}`);
   next = next.replace(/var\s+STAFF\s*=\s*\[[^\]]*\]/,
     'var STAFF = [' + finalStaff.map(n => `'${String(n).replace(/'/g, "\\'")}'`).join(', ') + ']');
+  next = swapBlock(next, /  \/\/ SCHED:START[\s\S]*?  \/\/ SCHED:END/, appSchedBlock(finalSched), 'app.js');
   fs.writeFileSync(APP, next, 'utf8');
 } else {
   // crew.json 이 더 새로우면(앱에서 올렸을 때) 덮어쓰지 않고 멈춘다.
@@ -93,7 +202,8 @@ if (fromJson) {
     process.exit(1);
   }
   fs.writeFileSync(CREW, JSON.stringify(
-    { seedVersion: finalVersion, updatedAt, crews: finalCrews, staff: finalStaff }, null, 2) + '\n', 'utf8');
+    { seedVersion: finalVersion, updatedAt, crews: finalCrews,
+      upcoming: finalSched, staff: finalStaff }, null, 2) + '\n', 'utf8');
 }
 
 // desktop/wallpaper.py 의 내장 명단(FALLBACK)도 같이 맞춘다.
@@ -115,7 +225,8 @@ lines.push('  },', `  "staff": ${q(finalStaff)}`, '}', '# FALLBACK:END');
 const wpSrc = fs.readFileSync(wp, 'utf8');
 const re = /# FALLBACK:START[\s\S]*?# FALLBACK:END/;
 if (!re.test(wpSrc)) throw new Error('desktop/wallpaper.py 에서 FALLBACK 블록을 찾지 못했습니다.');
-fs.writeFileSync(wp, wpSrc.replace(re, lines.join('\n')), 'utf8');
+fs.writeFileSync(wp, swapBlock(wpSrc.replace(re, lines.join('\n')),
+  /# SCHED:START[\s\S]*?# SCHED:END/, pySchedBlock(finalSched), 'wallpaper.py'), 'utf8');
 
 // widget.js 의 내장 명단(FALLBACK)도 같이 맞춘다.
 // 아이폰이 crew.json 을 못 받았을 때 이 값이 쓰인다. 예전에는 여기가
@@ -139,9 +250,12 @@ wjLines.push('};', '// FALLBACK:END');
 const wjSrc = fs.readFileSync(wj, 'utf8');
 const wjRe = /\/\/ FALLBACK:START[\s\S]*?\/\/ FALLBACK:END/;
 if (!wjRe.test(wjSrc)) throw new Error('widget.js 에서 FALLBACK 블록을 찾지 못했습니다.');
-fs.writeFileSync(wj, wjSrc.replace(wjRe, wjLines.join('\n')), 'utf8');
+fs.writeFileSync(wj, swapBlock(wjSrc.replace(wjRe, wjLines.join('\n')),
+  /\/\/ SCHED:START[\s\S]*?\/\/ SCHED:END/, wjSchedBlock(finalSched), 'widget.js'), 'utf8');
 
 const total = Object.keys(finalCrews).reduce((n, t) =>
   n + Object.keys(finalCrews[t].factories).reduce((m, p) => m + finalCrews[t].factories[p].length, 0), 0);
 const what = fromJson ? 'app.js + wallpaper.py + widget.js' : 'crew.json + wallpaper.py + widget.js';
-console.log(`${what} 갱신 완료 — seedVersion ${finalVersion}, 조장 ${Object.keys(finalCrews).length}명, 조원 ${total}명, 상근 ${finalStaff.length}명`);
+const when = finalSched.map(e => e.from).join(', ');
+console.log(`${what} 갱신 완료 — seedVersion ${finalVersion}, 조장 ${Object.keys(finalCrews).length}명, 조원 ${total}명, 상근 ${finalStaff.length}명` +
+  (finalSched.length ? `, 적용 예정 ${finalSched.length}건 (${when})` : ''));
