@@ -260,6 +260,12 @@ if (fs.existsSync(lv)) {
   let lvSrc = fs.readFileSync(lv, 'utf8');
   lvSrc = swapBlock(lvSrc, /\/\/ FALLBACK:START[\s\S]*?\/\/ FALLBACK:END/, wjLines.join('\n'), 'live.html');
   lvSrc = swapBlock(lvSrc, /\/\/ SCHED:START[\s\S]*?\/\/ SCHED:END/, wjSchedBlock(finalSched), 'live.html');
+  const verBlock = [
+    '// VER:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.',
+    'const SEED_VERSION = ' + finalVersion + ';',
+    '// VER:END'
+  ].join('\n');
+  lvSrc = swapBlock(lvSrc, /\/\/ VER:START[\s\S]*?\/\/ VER:END/, verBlock, 'live.html');
   const staffBlock = [
     '// STAFF:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.',
     'const STAFF_FALLBACK = ' + JSON.stringify(finalStaff) + ';',

@@ -193,6 +193,8 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--fg);
 .calm .dot{animation:none}
 .calm #clock .c{animation:none}
 .calm .card,.calm #roster,.calm #cal{animation:none}
+/* 흐림 효과는 그릴 때마다 다시 계산한다. VDI 처럼 그래픽 가속이 없는 곳에서는 끈다. */
+.calm .card,.calm .rteam,.calm #staff{backdrop-filter:none}
 </style>
 </head>
 <body>
@@ -204,14 +206,14 @@ html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--fg);
       <div id="headrow">
       <div id="dstack">
         <div id="today">—</div>
-        <div id="clock">--<span class="c">:</span>--<span id="sec">--</span></div>
+        <div id="clock"><span id="ch">--</span><span class="c">:</span><span id="cm">--</span><span id="sec">--</span></div>
       </div>
       <div id="headright">
         <div id="nowtag"><span class="dot"></span><span id="nowtext">—</span></div>
-        <div id="tleft">—</div>
+        <div id="tleft">교대까지 <b id="tnum">—:--:--</b></div>
       </div>
       </div>
-      <div id="barwrap"><div id="bar"><div id="barfill"></div></div><span id="barcap">—</span></div>
+      <div id="barwrap"><div id="bar"><div id="barfill"></div></div><span id="barcap">&nbsp;</span></div>
     </div>
     <div id="now"></div>
     <div id="roster"></div>
@@ -250,6 +252,10 @@ const SCHEDULE = [
 // STAFF:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.
 const STAFF_FALLBACK = ["방우석","류인환","우두형","고형진","고현석","김윤종","김동주"];
 // STAFF:END
+
+// VER:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.
+const SEED_VERSION = 13;
+// VER:END
 
 /* ══ 근무 패턴 (웹앱·위젯과 같은 기준) ══ */
 const TEAMS = ["A","B","C","D"];
@@ -298,9 +304,15 @@ function currentShift(now){
 }
 
 /* ══ 날짜별 명단 ══ */
-let CREW = FALLBACK, CREW_SCHED = [], STAFF = STAFF_FALLBACK, SOURCE = "내장";
-// 인터넷을 못 써도 내장된 적용 예정 명단은 쓴다 (normSched 는 아래에 선언돼 있다)
-CREW_SCHED = normSched(SCHEDULE);
+// normCrews / normSched 는 아래에 함수 선언으로 있어서 여기서 바로 쓸 수 있다.
+// 내장 명단도 반드시 한 번 정리해서 쓴다. 날것을 그대로 두면 모양이 조금만
+// 어긋나도 그리는 도중에 오류가 나서 화면이 멈춘다.
+let CREW = normCrews(FALLBACK);
+let CREW_SCHED = normSched(SCHEDULE);
+let STAFF = STAFF_FALLBACK.slice();
+let SOURCE = "내장", SRC_WHEN = "";
+let GEN = 0;                 // 명단이 바뀔 때마다 올린다 (다시 그릴지 판단용)
+const CACHE_KEY = "shift-live:crew";
 
 function normCrews(raw){
   const out = {};
@@ -333,12 +345,16 @@ function normSched(raw){
   out.sort((a,b) => a.key - b.key);
   return out;
 }
-function crewsAt(dk){
-  if (!CREW_SCHED.length) return CREW;
+// 그 날짜에 적용되는 명단이 몇 번째인지 (-1 = 기본 명단)
+function schedIndexAt(dk){
   const k = (typeof dk === "number" && isFinite(dk)) ? dk : todayKey();
-  let out = CREW;
-  for (const e of CREW_SCHED){ if (k >= e.key) out = e.crews; else break; }
-  return out;
+  let idx = -1;
+  for (let i = 0; i < CREW_SCHED.length; i++){ if (k >= CREW_SCHED[i].key) idx = i; else break; }
+  return idx;
+}
+function crewsAt(dk){
+  const i = schedIndexAt(dk);
+  return i < 0 ? CREW : CREW_SCHED[i].crews;
 }
 const leaderOf  = (t,dk) => { const c = crewsAt(dk); return (c[t] && c[t].leader) || ""; };
 const membersOf = (t,p,dk) => { const c = crewsAt(dk)[t]; return (c && c.factories[p]) || []; };
@@ -354,33 +370,54 @@ const Q = new URLSearchParams(location.search);
 const num = (k,d) => { const v = parseFloat(Q.get(k)); return isFinite(v) ? v : d; };
 const ICONS = Math.max(0, num("icons", 5));
 const DIM   = Math.min(1, Math.max(0, num("dim", 0.55)));
-const SCALE = num("scale", 1);
+const SCALE = Math.min(3, Math.max(0.3, num("scale", 1)));   // 0 을 넣으면 화면이 사라진다
 const CALM  = Q.get("calm") === "1";
 
 /* ══ 명단 받아오기 ══ */
 const CREW_URL = Q.get("crew") || "https://scott910512-source.github.io/shift-pwa/crew.json";
-function applyCrew(j, src){
+function applyCrew(j, src, save){
   if (!j || !j.crews) return false;
   CREW = normCrews(j.crews);
+  // 서버 파일이 원본이다. upcoming 이 없으면 예정 명단도 없는 것으로 본다.
   CREW_SCHED = normSched(j.upcoming);
-  if (Array.isArray(j.staff)) STAFF = j.staff.map(x => String(x).trim()).filter(Boolean);
+  if (Array.isArray(j.staff)) {
+    STAFF = j.staff.map(x => String(x == null ? "" : x).trim()).filter(Boolean);
+  }
   SOURCE = src;
-  try { localStorage.setItem("shift-live:crew", JSON.stringify(j)); } catch(e){}
+  SRC_WHEN = String(j.updatedAt == null ? "" : j.updatedAt).slice(0, 10);
+  GEN++;
+  if (save !== false) { try { localStorage.setItem(CACHE_KEY, JSON.stringify(j)); } catch(e){} }
   return true;
 }
 function loadCached(){
   try {
-    const raw = localStorage.getItem("shift-live:crew");
-    if (raw) return applyCrew(JSON.parse(raw), "저장본");
+    const raw = localStorage.getItem(CACHE_KEY);
+    if (!raw) return false;
+    const j = JSON.parse(raw);
+    // 새로 배포된 내장 명단이 더 새것이면 묵은 저장본은 버린다
+    if (typeof j.seedVersion === "number" && j.seedVersion < SEED_VERSION) return false;
+    return applyCrew(j, "저장본", false);
   } catch(e){}
   return false;
 }
+let fetching = false;
 function fetchCrew(){
-  if (typeof fetch !== "function") return;
-  fetch(CREW_URL + (CREW_URL.indexOf("?") < 0 ? "?" : "&") + "t=" + Date.now(), { cache:"no-store" })
+  if (typeof fetch !== "function" || fetching) return;
+  fetching = true;
+  // 회사 프록시가 연결만 받고 답을 안 주는 일이 있다. 8초면 끊는다.
+  let ac = null, timer = null, opt = { cache:"no-store" };
+  try {
+    if (typeof AbortController === "function") {
+      ac = new AbortController();
+      opt.signal = ac.signal;
+      timer = setTimeout(function(){ try { ac.abort(); } catch(e){} }, 8000);
+    }
+  } catch(e){}
+  fetch(CREW_URL + (CREW_URL.indexOf("?") < 0 ? "?" : "&") + "t=" + Date.now(), opt)
     .then(r => r.ok ? r.json() : null)
     .then(j => { if (applyCrew(j, "최신")) { sig = ""; render(true); } })
-    .catch(() => {});
+    .catch(() => {})
+    .then(function(){ if (timer) clearTimeout(timer); fetching = false; });
 }
 
 /* ══ 그리기 ══ */
@@ -392,6 +429,9 @@ function el(tag, cls, text){
   return n;
 }
 function clear(n){ while (n.firstChild) n.removeChild(n.firstChild); }
+// 값이 그대로면 손대지 않는다. VDI 는 바뀐 픽셀을 전부 네트워크로 보내기 때문에
+// 같은 글자를 다시 쓰는 것만으로도 전송량이 늘어난다.
+function setText(id, v){ const n = $(id); if (n && n.textContent !== v) n.textContent = v; }
 
 function shiftCard(kind, team, dk, live, nth, noteDate){
   const isDay = kind === "day";
@@ -475,7 +515,7 @@ function renderCal(tKey){
   const hd = el("div", null); hd.id = "calhd";
   const start = tKey - 3 * DAY;
   const a = partsOfKey(start), b = partsOfKey(start + 13 * DAY);
-  hd.appendChild(el("b", null, "앞으로 2주"));
+  hd.appendChild(el("b", null, "2주 근무표"));
   hd.appendChild(el("i", null,
     (a.m+1) + "." + a.d + " – " + (b.m+1) + "." + b.d));
   const nx = nextSwitch();
@@ -501,7 +541,7 @@ function renderCal(tKey){
   box.appendChild(g);
 }
 
-let sig = "";
+let sig = "", lastKind = "", lastWidth = "";
 function render(force){
   const now = Date.now();
   const cur = currentShift(now);
@@ -511,39 +551,39 @@ function render(force){
   const nightKey = cur.dawn ? tKey - DAY : tKey;
   const nightS = shiftOf(nightKey);
 
-  // ── 매초 바뀌는 것 ──
-  $("clock").innerHTML = "";
-  $("clock").appendChild(document.createTextNode(pad2(p.h)));
-  $("clock").appendChild(el("span", "c", ":"));
-  $("clock").appendChild(document.createTextNode(pad2(p.mi)));
-  const sc = el("span", null, pad2(p.s)); sc.id = "sec";
-  $("clock").appendChild(sc);
+  // ── 매초 바뀌는 것 ── 글자만 갈아끼운다.
+  // 통째로 다시 만들면 콜론 깜빡임이 매초 처음으로 되돌아가 아예 안 깜빡인다.
+  setText("ch", pad2(p.h));
+  setText("cm", pad2(p.mi));
+  setText("sec", pad2(p.s));
 
   const left = Math.max(0, cur.to - now);
   const hh = Math.floor(left / 3600000), mm = Math.floor(left % 3600000 / 60000), ss = Math.floor(left % 60000 / 1000);
-  $("tleft").innerHTML = "";
-  $("tleft").appendChild(document.createTextNode("교대까지 "));
-  $("tleft").appendChild(el("b", null, hh + ":" + pad2(mm) + ":" + pad2(ss)));
+  setText("tnum", hh + ":" + pad2(mm) + ":" + pad2(ss));
 
   const span = cur.to - cur.from;
   const pct = span > 0 ? Math.min(100, Math.max(0, (now - cur.from) / span * 100)) : 0;
-  $("barfill").style.width = pct + "%";
-  $("barcap").textContent = (cur.kind === "day" ? "08:00 – 20:00" : "20:00 – 08:00") +
-    "  ·  " + Math.round(pct) + "%";
+  const pw = pct.toFixed(2) + "%";
+  if (pw !== lastWidth) { lastWidth = pw; $("barfill").style.width = pw; }
+  setText("barcap", (cur.kind === "day" ? "08:00 – 20:00" : "20:00 – 08:00") +
+    "  ·  " + Math.round(pct) + "%");
 
-  // 주간/야간에 따라 분위기 색을 바꾼다
-  const root = document.documentElement;
-  root.style.setProperty("--accent", cur.kind === "day" ? "var(--day)" : "var(--night)");
-  root.style.setProperty("--accent-bg", cur.kind === "day" ? "var(--day-bg)" : "var(--night-bg)");
-  root.style.setProperty("--accent-edge", cur.kind === "day" ? "var(--day-edge)" : "var(--night-edge)");
-  $("nowtext").textContent = cur.team + "조 " + (cur.kind === "day" ? "주간" : "야간") +
-    (cur.dawn ? " (어제 20:00 시작)" : "");
+  // 주간/야간에 따라 분위기 색을 바꾼다 (바뀔 때만 건드린다)
+  if (cur.kind !== lastKind) {
+    lastKind = cur.kind;
+    const root = document.documentElement, d = cur.kind === "day";
+    root.style.setProperty("--accent", d ? "var(--day)" : "var(--night)");
+    root.style.setProperty("--accent-bg", d ? "var(--day-bg)" : "var(--night-bg)");
+    root.style.setProperty("--accent-edge", d ? "var(--day-edge)" : "var(--night-edge)");
+  }
+  setText("nowtext", cur.team + "조 " + (cur.kind === "day" ? "주간" : "야간") +
+    (cur.dawn ? " (어제 20:00 시작)" : ""));
 
   // ── 날짜·명단이 바뀔 때만 다시 그리는 것 ──
-  const key = [tKey, nightKey, cur.kind, SOURCE,
-               JSON.stringify(crewsAt(tKey)), JSON.stringify(crewsAt(nightKey)), STAFF.join()].join("|");
+  const key = [tKey, nightKey, cur.kind, SOURCE, GEN,
+               schedIndexAt(tKey), schedIndexAt(nightKey)].join("|");
   if (!force && key === sig) return;
-  sig = key;
+  sig = "";              // 그리다 실패하면 다음 초에 다시 시도하게 비워 둔다
 
   $("today").textContent = p.y + "년 " + (p.m+1) + "월 " + p.d + "일 " + DOW[p.dow] + "요일";
 
@@ -551,14 +591,14 @@ function render(force){
   clear(nowBox);
   nowBox.appendChild(shiftCard("day", dayS.day, tKey, cur.kind === "day", dayS.nth));
   // 새벽에 명단이 막 바뀌었다면 야간 카드가 어제 명단임을 밝힌다
-  const differs = JSON.stringify(crewsAt(nightKey)) !== JSON.stringify(crewsAt(tKey));
+  const differs = crewsAt(nightKey) !== crewsAt(tKey);   // 같은 명단이면 같은 객체다
   nowBox.appendChild(shiftCard("night", nightS.night, nightKey, cur.kind === "night", nightS.nth,
                                differs ? nightKey : null));
 
   renderRoster(tKey, dayS.day, nightS.night);
   renderCal(tKey);
 
-  $("srcnote").textContent = "명단 " + SOURCE;
+  setText("srcnote", "명단 " + SOURCE + (SRC_WHEN ? " · " + SRC_WHEN : ""));
   const nx = nextSwitch();
   $("swnote").textContent = nx
     ? (() => { const q = partsOfKey(nx.key);
@@ -566,6 +606,8 @@ function render(force){
                       Math.round((nx.key - tKey)/DAY) + ")"; })()
     : "";
   $("sep").hidden = !nx;
+
+  sig = key;             // 끝까지 그렸을 때만 기억한다
 }
 
 /* ══ 시작 ══ */
@@ -580,7 +622,7 @@ function render(force){
   if (bg){
     const img = new Image();
     img.onload = function(){
-      $("bgimg").style.backgroundImage = "url(" + JSON.stringify(bg).slice(1,-1) + ")";
+      $("bgimg").style.backgroundImage = 'url("' + bg.replace(/["\\]/g, "\\$&") + '")';
       $("bgimg").classList.add("on");
       $("bgdim").style.opacity = String(DIM);
     };
