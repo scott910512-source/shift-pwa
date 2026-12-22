@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>4조 2교대 근무표 — 움직이는 바탕화면</title>
+<!--
+  바탕화면으로 쓰는 화면입니다. Lively Wallpaper 같은 프로그램에 이 파일을
+  물려 두면 바탕화면이 됩니다. 그냥 브라우저로 열어서 F11 로 봐도 됩니다.
+
+  주소 뒤에 붙일 수 있는 것들
+    ?icons=5      왼쪽에 비워 둘 아이콘 칸 수 (기본 5, 0 이면 안 비움)
+    ?bg=main.jpg  배경 사진 (이 파일 옆에 두고 이름만)
+    ?dim=0.55     배경 사진을 얼마나 어둡게 (0~1, 기본 0.55)
+    ?scale=1.0    글자 전체 크기 (기본 1)
+    ?calm=1       움직임을 줄임 (회의실 화면 등)
+  예) live.html?icons=6&bg=sejong.jpg&dim=0.6
+-->
+<style>
+:root{
+  --bg:#080b10; --card:#111721; --card-2:#151c27; --line:#1f2836; --line-3:#2c3849;
+  --fg:#e8edf4; --fg-2:#9aa6b4; --fg-3:#6b7787;
+  --day:#f0ad3c; --day-bg:#2a2010; --day-edge:#5b451a;
+  --night:#7d99f7; --night-bg:#161e35; --night-edge:#33437a;
+  --red:#e0685c; --blue:#7d99f7; --ok:#5ec08c;
+  --accent:var(--day);            /* 지금 교대에 따라 바뀜 */
+  --accent-bg:var(--day-bg);
+  --accent-edge:var(--day-edge);
+  --gutter:0px;                   /* 왼쪽 아이콘 자리 */
+  --u:1vh;                        /* 크기 기준 단위 */
+  --f:"Pretendard","IBM Plex Sans KR","Malgun Gothic","맑은 고딕",
+      -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  --fm:"IBM Plex Mono",Consolas,"D2Coding",ui-monospace,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--fg);
+  font-family:var(--f);-webkit-font-smoothing:antialiased;user-select:none;cursor:default}
+
+/* ── 배경 ── */
+#bgimg{position:fixed;inset:0;background-size:cover;background-position:center;
+  opacity:0;transition:opacity 1.4s ease}
+#bgimg.on{opacity:1}
+#bgdim{position:fixed;inset:0;background:var(--bg);opacity:1;transition:opacity 1.4s ease}
+/* 아주 천천히 도는 은은한 빛. transform 만 움직여 CPU 를 거의 안 쓴다. */
+#glow{position:fixed;left:50%;top:50%;width:160vmax;height:160vmax;margin:-80vmax 0 0 -80vmax;
+  pointer-events:none;opacity:.5;
+  background:radial-gradient(circle at 32% 38%,color-mix(in srgb,var(--accent) 22%,transparent) 0%,transparent 42%),
+             radial-gradient(circle at 70% 66%,color-mix(in srgb,var(--blue) 15%,transparent) 0%,transparent 46%);
+  animation:spin 140s linear infinite;transition:opacity 2s ease}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ── 틀 ── */
+#stage{position:relative;height:100%;display:grid;
+  grid-template-columns:var(--gutter) 1fr;}
+#main{display:grid;height:100%;padding:calc(var(--u)*2.6) calc(var(--u)*3) calc(var(--u)*4.2);
+  grid-template-columns:1fr minmax(calc(var(--u)*33),calc(var(--u)*38));
+  grid-template-rows:auto 1fr auto;
+  grid-template-areas:"head head" "now roster" "cal roster";
+  gap:calc(var(--u)*1.8) calc(var(--u)*2.2);min-width:0;min-height:0}
+
+/* ── 머리줄 ── */
+#head{grid-area:head;display:flex;flex-direction:column;gap:calc(var(--u)*1.3);min-width:0}
+#headrow{display:flex;align-items:flex-end;gap:calc(var(--u)*2.4);min-width:0}
+#dstack{display:flex;flex-direction:column;gap:calc(var(--u)*.3)}
+#today{font-size:calc(var(--u)*2.5);color:var(--fg-2);letter-spacing:.02em}
+#clock{font-family:var(--fm);font-size:calc(var(--u)*7.4);font-weight:700;line-height:.95;
+  letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+#clock .c{animation:blink 2s steps(1,end) infinite;color:var(--fg-3)}
+@keyframes blink{0%,50%{opacity:1}51%,100%{opacity:.25}}
+#sec{font-size:.42em;color:var(--fg-3);margin-left:.12em;font-weight:500}
+#headright{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;
+  gap:calc(var(--u)*.7);text-align:right}
+#nowtag{display:inline-flex;align-items:center;gap:calc(var(--u)*.9);
+  padding:calc(var(--u)*.7) calc(var(--u)*1.6);border-radius:999px;
+  background:var(--accent-bg);border:1px solid var(--accent-edge);
+  font-size:calc(var(--u)*2.4);font-weight:700;color:var(--accent);
+  transition:background .9s ease,border-color .9s ease,color .9s ease}
+.dot{width:calc(var(--u)*1);height:calc(var(--u)*1);border-radius:50%;background:currentColor;
+  animation:pulse 2.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
+#tleft{font-size:calc(var(--u)*2);color:var(--fg-2);font-variant-numeric:tabular-nums}
+#tleft b{color:var(--fg);font-family:var(--fm)}
+
+/* 진행 막대 */
+#barwrap{display:flex;align-items:center;gap:calc(var(--u)*1.4)}
+#bar{flex:1}
+#barcap{font-size:calc(var(--u)*1.4);color:var(--fg-3);font-variant-numeric:tabular-nums;
+  white-space:nowrap;flex:none}
+#bar{height:calc(var(--u)*.55);border-radius:999px;background:var(--line);overflow:hidden;
+  box-shadow:0 0 calc(var(--u)*1.4) color-mix(in srgb,var(--accent) 25%,transparent)}
+#barfill{height:100%;width:0;border-radius:999px;background:var(--accent);
+  transition:width 1s linear,background .9s ease}
+
+/* ── 지금 근무 ── */
+#now{grid-area:now;display:flex;flex-direction:column;gap:calc(var(--u)*1.6);min-height:0}
+.card{position:relative;border-radius:calc(var(--u)*1.6);background:color-mix(in srgb,var(--card) 82%,transparent);
+  border:1px solid var(--line);padding:calc(var(--u)*1.8) calc(var(--u)*2.2);
+  display:flex;flex-direction:column;gap:calc(var(--u)*1.3);flex:1;min-height:0;
+  backdrop-filter:blur(calc(var(--u)*1.2));
+  animation:rise .7s cubic-bezier(.2,.7,.3,1) backwards}
+.card:nth-child(2){animation-delay:.12s}
+@keyframes rise{from{opacity:0;transform:translateY(calc(var(--u)*2))}}
+.card.live{border-color:var(--c-edge);background:
+  linear-gradient(135deg,color-mix(in srgb,var(--c-bg) 90%,transparent),color-mix(in srgb,var(--card) 86%,transparent))}
+.card.off{opacity:.52}
+.card.day{--c:var(--day);--c-bg:var(--day-bg);--c-edge:var(--day-edge)}
+.card.night{--c:var(--night);--c-bg:var(--night-bg);--c-edge:var(--night-edge)}
+.chd{display:flex;align-items:center;gap:calc(var(--u)*1.4);min-width:0}
+.ckind{font-size:calc(var(--u)*2.3);font-weight:700;color:var(--c);letter-spacing:.03em}
+.cteam{font-size:calc(var(--u)*5.2);font-weight:800;color:var(--c);line-height:1;
+  letter-spacing:-.02em}
+.clead{font-size:calc(var(--u)*2.8);font-weight:700}
+.clead small{font-size:calc(var(--u)*1.7);color:var(--fg-3);font-weight:500;margin-right:calc(var(--u)*.7)}
+.ctime{margin-left:auto;font-family:var(--fm);font-size:calc(var(--u)*2);color:var(--fg-3);
+  display:flex;align-items:center;gap:calc(var(--u)*1.2)}
+.badge{padding:calc(var(--u)*.35) calc(var(--u)*1.1);border-radius:calc(var(--u)*.7);
+  border:1px solid var(--c-edge);color:var(--c);font-family:var(--f);font-size:calc(var(--u)*1.7);
+  font-weight:700;display:inline-flex;align-items:center;gap:calc(var(--u)*.7)}
+.plants{display:grid;grid-template-columns:repeat(3,1fr);gap:calc(var(--u)*1.6);
+  flex:1;min-height:0}
+.pl{display:flex;flex-direction:column;gap:calc(var(--u)*.8);min-width:0}
+.plh{display:flex;align-items:baseline;gap:calc(var(--u)*.8);
+  padding-bottom:calc(var(--u)*.6);border-bottom:1px solid var(--line)}
+.plh b{font-size:calc(var(--u)*1.9);color:var(--fg-2);font-weight:700}
+.plh i{font-style:normal;font-size:calc(var(--u)*1.5);color:var(--fg-3)}
+.pl ul{list-style:none;display:flex;flex-direction:column;gap:calc(var(--u)*.45)}
+.pl li{font-size:calc(var(--u)*2.45);font-weight:600;letter-spacing:-.01em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pl li.bd{color:var(--c)}
+.pl li.bd::after{content:"보드";font-size:calc(var(--u)*1.3);font-weight:700;
+  margin-left:calc(var(--u)*.7);opacity:.75;vertical-align:.15em}
+.pl li.none{color:var(--fg-3);font-weight:500}
+
+/* ── 오른쪽 전체 명단 ── */
+#roster{grid-area:roster;display:flex;flex-direction:column;gap:calc(var(--u)*1.1);
+  min-height:0;animation:rise .7s cubic-bezier(.2,.7,.3,1) .22s backwards}
+.rtitle{font-size:calc(var(--u)*1.8);color:var(--fg-3);font-weight:700;letter-spacing:.08em}
+.rteam{border-radius:calc(var(--u)*1.2);border:1px solid var(--line);
+  background:color-mix(in srgb,var(--card-2) 80%,transparent);padding:calc(var(--u)*1.1) calc(var(--u)*1.4);
+  display:flex;flex-direction:column;gap:calc(var(--u)*.7);flex:1;min-height:0;
+  backdrop-filter:blur(calc(var(--u)*1));transition:border-color .9s ease,background .9s ease}
+.rteam.on{border-color:var(--rc-edge);background:color-mix(in srgb,var(--rc-bg) 70%,transparent)}
+.rteam.day{--rc:var(--day);--rc-bg:var(--day-bg);--rc-edge:var(--day-edge)}
+.rteam.night{--rc:var(--night);--rc-bg:var(--night-bg);--rc-edge:var(--night-edge)}
+.rhd{display:flex;align-items:center;gap:calc(var(--u)*.9)}
+.rt{font-size:calc(var(--u)*2.5);font-weight:800;line-height:1}
+.rteam.on .rt{color:var(--rc)}
+.rld{font-size:calc(var(--u)*1.85);color:var(--fg-2);font-weight:600}
+.rst{margin-left:auto;font-size:calc(var(--u)*1.5);font-weight:700;color:var(--fg-3);
+  padding:calc(var(--u)*.25) calc(var(--u)*.9);border-radius:calc(var(--u)*.6);border:1px solid var(--line-3)}
+.rteam.on .rst{color:var(--rc);border-color:var(--rc-edge)}
+.rbody{display:flex;flex-direction:column;gap:calc(var(--u)*.4)}
+.rrow{display:flex;gap:calc(var(--u)*.9);align-items:baseline;min-width:0}
+.rrow span.k{font-size:calc(var(--u)*1.45);color:var(--fg-3);width:calc(var(--u)*4.4);flex:none;
+  font-weight:700;white-space:nowrap}
+.rrow span.v{font-size:calc(var(--u)*1.85);color:var(--fg);font-weight:500;
+  line-height:1.32;word-break:keep-all;min-width:0}
+#staff{border-radius:calc(var(--u)*1.2);border:1px dashed var(--line-3);
+  padding:calc(var(--u)*.9) calc(var(--u)*1.4);display:flex;gap:calc(var(--u)*.9);align-items:baseline}
+#staff b{font-size:calc(var(--u)*1.5);color:var(--fg-3);flex:none}
+#staff span{font-size:calc(var(--u)*1.75);color:var(--fg-2);
+  line-height:1.32;word-break:keep-all;min-width:0}
+
+/* ── 달력 ── */
+#cal{grid-area:cal;display:flex;flex-direction:column;gap:calc(var(--u)*.8);
+  animation:rise .7s cubic-bezier(.2,.7,.3,1) .34s backwards}
+#calhd{display:flex;align-items:baseline;gap:calc(var(--u)*1.2)}
+#calhd b{font-size:calc(var(--u)*1.8);color:var(--fg-2);font-weight:700}
+#calhd i{font-style:normal;font-size:calc(var(--u)*1.45);color:var(--fg-3)}
+#calgrid{display:grid;grid-template-columns:repeat(14,1fr);gap:calc(var(--u)*.6)}
+.cd{border-radius:calc(var(--u)*.8);border:1px solid var(--line);
+  background:color-mix(in srgb,var(--card) 70%,transparent);padding:calc(var(--u)*.7) calc(var(--u)*.4);
+  display:flex;flex-direction:column;align-items:center;gap:calc(var(--u)*.35);min-width:0}
+.cd .dw{font-size:calc(var(--u)*1.2);color:var(--fg-3);font-weight:600}
+.cd .dd{font-size:calc(var(--u)*1.9);font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+.cd .tt{display:flex;gap:calc(var(--u)*.3)}
+.cd .tt span{font-size:calc(var(--u)*1.25);font-weight:800;line-height:1.1;
+  padding:calc(var(--u)*.12) calc(var(--u)*.4);border-radius:calc(var(--u)*.35)}
+.cd .tt .d{color:var(--day);background:var(--day-bg)}
+.cd .tt .n{color:var(--night);background:var(--night-bg)}
+.cd.sun .dd{color:var(--red)} .cd.sat .dd{color:var(--blue)}
+.cd.now{border-color:var(--accent-edge);background:color-mix(in srgb,var(--accent-bg) 75%,transparent);
+  box-shadow:0 0 0 1px var(--accent-edge) inset}
+.cd.sw{border-color:var(--ok);border-style:dashed}
+
+/* ── 아래 상태줄 ── */
+#foot{position:fixed;left:calc(var(--gutter) + var(--u)*3);right:calc(var(--u)*3);
+  bottom:calc(var(--u)*.8);display:flex;gap:calc(var(--u)*1.6);align-items:center;
+  font-size:calc(var(--u)*1.4);color:var(--fg-3)}
+#foot .sep{opacity:.4}
+#swnote{color:var(--ok);font-weight:700}
+.calm #glow{animation:none}
+.calm .dot{animation:none}
+.calm #clock .c{animation:none}
+.calm .card,.calm #roster,.calm #cal{animation:none}
+</style>
+</head>
+<body>
+<div id="bgimg"></div><div id="bgdim"></div><div id="glow"></div>
+<div id="stage">
+  <div></div>
+  <div id="main">
+    <div id="head">
+      <div id="headrow">
+      <div id="dstack">
+        <div id="today">—</div>
+        <div id="clock">--<span class="c">:</span>--<span id="sec">--</span></div>
+      </div>
+      <div id="headright">
+        <div id="nowtag"><span class="dot"></span><span id="nowtext">—</span></div>
+        <div id="tleft">—</div>
+      </div>
+      </div>
+      <div id="barwrap"><div id="bar"><div id="barfill"></div></div><span id="barcap">—</span></div>
+    </div>
+    <div id="now"></div>
+    <div id="roster"></div>
+    <div id="cal"></div>
+  </div>
+</div>
+<div id="foot">
+  <span id="srcnote">명단 —</span><span class="sep" id="sep" hidden>│</span>
+  <span id="swnote"></span>
+</div>
+
+<script>
+"use strict";
+
+/* ══ 명단 (인터넷을 못 쓸 때 이 값이 쓰인다) ══ */
+// FALLBACK:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.
+const FALLBACK = {
+  A: { leader: "노용수", factories: { "1": ["곽대력","송상헌","문정중"], "2": ["하형만","박성현","진영욱"], "3": ["심민제","민경찬","구태현","여형진"] } },
+  B: { leader: "조한석", factories: { "1": ["김태진","어하진","황영수"], "2": ["안민호","장예닮","김재섭"], "3": ["김동희","곽정재","송재익","이현식"] } },
+  C: { leader: "김민규", factories: { "1": ["김혁순","김병로","김문수"], "2": ["박광현","전규석","이재서"], "3": ["김인회","김석규","장주원","박현석"] } },
+  D: { leader: "김명수", factories: { "1": ["정경훈","정영훈","이원준"], "2": ["백정욱","김병섭","박상준"], "3": ["양진리","안윤철","김지용","황성호"] } }
+};
+// FALLBACK:END
+
+// SCHED:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.
+const SCHEDULE = [
+  { from: "2027-01-01", crews: {
+    A: { leader: "노용수", factories: { "1": ["김혁순","송상헌","이원준"], "2": ["안민호","진영욱","김재섭"], "3": ["김동희","안윤철","구태현","박현석"] } },
+    B: { leader: "조한석", factories: { "1": ["정경훈","송재익","정영훈"], "2": ["박광현","박성현","박상준"], "3": ["심민제","김석규","장주원","여형진"] } },
+    C: { leader: "김민규", factories: { "1": ["곽대력","어하진","전규석","김문수"], "2": ["백정욱","장예닮","최미권"], "3": ["양진리","민경찬","김지용","황성호"] } },
+    D: { leader: "김명수", factories: { "1": ["김태진","황영수","문정중"], "2": ["하형만","김병섭","이재서"], "3": ["김인회","곽정재","김병로","이현식"] } }
+  } }
+];
+// SCHED:END
+
+// STAFF:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.
+const STAFF_FALLBACK = ["방우석","류인환","우두형","고형진","고현석","김윤종","김동주"];
+// STAFF:END
+
+/* ══ 근무 패턴 (웹앱·위젯과 같은 기준) ══ */
+const TEAMS = ["A","B","C","D"];
+const PLANTS = ["1","2","3"];
+const ANCHOR = Date.UTC(2026, 7, 27);        // 2026-08-27 = 사이클 0일차
+const DAY = 86400000;
+const KST = 9 * 3600000;
+const BLOCKS = [["D","B"],["C","A"],["B","D"],["A","C"]];
+const DOW = ["일","월","화","수","목","금","토"];
+const mod = (n,m) => ((n % m) + m) % m;
+
+function shiftOf(k){
+  const n = Math.round((k - ANCHOR) / DAY);
+  const p = BLOCKS[mod(Math.floor(n/3), 4)];
+  return { day:p[0], night:p[1], nth:mod(n,3)+1,
+           off:TEAMS.filter(t => t !== p[0] && t !== p[1]) };
+}
+function kstParts(ts){
+  const d = new Date((ts === undefined ? Date.now() : ts) + KST);
+  return { y:d.getUTCFullYear(), m:d.getUTCMonth(), d:d.getUTCDate(),
+           h:d.getUTCHours(), mi:d.getUTCMinutes(), s:d.getUTCSeconds(), dow:d.getUTCDay() };
+}
+const keyOf = (y,m,d) => Date.UTC(y,m,d);
+function todayKey(ts){ const p = kstParts(ts); return keyOf(p.y,p.m,p.d); }
+function partsOfKey(k){
+  const d = new Date(k);
+  return { y:d.getUTCFullYear(), m:d.getUTCMonth(), d:d.getUTCDate(), dow:d.getUTCDay() };
+}
+const pad2 = n => (n < 10 ? "0" : "") + n;
+
+// 00:00~08:00 은 어제 야간이 이어지는 중이다.
+function currentShift(now){
+  const p = kstParts(now);
+  const tKey = keyOf(p.y,p.m,p.d);
+  const dawn = p.h < 8;
+  const kind = (p.h >= 8 && p.h < 20) ? "day" : "night";
+  const srcKey = (kind === "night" && dawn) ? tKey - DAY : tKey;
+  const s = shiftOf(srcKey);
+  // 이번 근무가 시작한 시각 / 끝나는 시각 (ms, UTC)
+  let from, to;
+  if (kind === "day"){ from = Date.UTC(p.y,p.m,p.d,8) - KST; to = Date.UTC(p.y,p.m,p.d,20) - KST; }
+  else if (dawn)     { from = Date.UTC(p.y,p.m,p.d,20) - KST - DAY; to = Date.UTC(p.y,p.m,p.d,8) - KST; }
+  else               { from = Date.UTC(p.y,p.m,p.d,20) - KST; to = Date.UTC(p.y,p.m,p.d,8) - KST + DAY; }
+  return { kind, dawn, tKey, srcKey, from, to,
+           team: kind === "day" ? s.day : s.night, nth:s.nth };
+}
+
+/* ══ 날짜별 명단 ══ */
+let CREW = FALLBACK, CREW_SCHED = [], STAFF = STAFF_FALLBACK, SOURCE = "내장";
+// 인터넷을 못 써도 내장된 적용 예정 명단은 쓴다 (normSched 는 아래에 선언돼 있다)
+CREW_SCHED = normSched(SCHEDULE);
+
+function normCrews(raw){
+  const out = {};
+  for (const t of TEAMS){
+    const src = (raw && raw[t]) || {}, fx = src.factories || {}, f = {};
+    for (const p of PLANTS){
+      f[p] = (Array.isArray(fx[p]) ? fx[p] : [])
+        .map(x => String(x == null ? "" : x).trim()).filter(Boolean);
+    }
+    out[t] = { leader:String(src.leader == null ? "" : src.leader).trim(), factories:f };
+  }
+  return out;
+}
+function dayKeyOfISO(v){
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(v == null ? "" : v).trim());
+  if (!m) return null;
+  const y = +m[1], mo = +m[2]-1, d = +m[3], k = Date.UTC(y,mo,d), c = new Date(k);
+  if (c.getUTCFullYear() !== y || c.getUTCMonth() !== mo || c.getUTCDate() !== d) return null;
+  return k;
+}
+function normSched(raw){
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const e of raw){
+    if (!e || typeof e !== "object" || !e.crews) continue;
+    const key = dayKeyOfISO(e.from);
+    if (key == null) continue;
+    out.push({ key, from:String(e.from).trim(), crews:normCrews(e.crews) });
+  }
+  out.sort((a,b) => a.key - b.key);
+  return out;
+}
+function crewsAt(dk){
+  if (!CREW_SCHED.length) return CREW;
+  const k = (typeof dk === "number" && isFinite(dk)) ? dk : todayKey();
+  let out = CREW;
+  for (const e of CREW_SCHED){ if (k >= e.key) out = e.crews; else break; }
+  return out;
+}
+const leaderOf  = (t,dk) => { const c = crewsAt(dk); return (c[t] && c[t].leader) || ""; };
+const membersOf = (t,p,dk) => { const c = crewsAt(dk)[t]; return (c && c.factories[p]) || []; };
+const countOf   = (t,dk) => PLANTS.reduce((n,p) => n + membersOf(t,p,dk).length, 0);
+function nextSwitch(){
+  const k = todayKey();
+  for (const e of CREW_SCHED) if (e.key > k) return e;
+  return null;
+}
+
+/* ══ 설정 (주소 뒤 ?옵션) ══ */
+const Q = new URLSearchParams(location.search);
+const num = (k,d) => { const v = parseFloat(Q.get(k)); return isFinite(v) ? v : d; };
+const ICONS = Math.max(0, num("icons", 5));
+const DIM   = Math.min(1, Math.max(0, num("dim", 0.55)));
+const SCALE = num("scale", 1);
+const CALM  = Q.get("calm") === "1";
+
+/* ══ 명단 받아오기 ══ */
+const CREW_URL = Q.get("crew") || "https://scott910512-source.github.io/shift-pwa/crew.json";
+function applyCrew(j, src){
+  if (!j || !j.crews) return false;
+  CREW = normCrews(j.crews);
+  CREW_SCHED = normSched(j.upcoming);
+  if (Array.isArray(j.staff)) STAFF = j.staff.map(x => String(x).trim()).filter(Boolean);
+  SOURCE = src;
+  try { localStorage.setItem("shift-live:crew", JSON.stringify(j)); } catch(e){}
+  return true;
+}
+function loadCached(){
+  try {
+    const raw = localStorage.getItem("shift-live:crew");
+    if (raw) return applyCrew(JSON.parse(raw), "저장본");
+  } catch(e){}
+  return false;
+}
+function fetchCrew(){
+  if (typeof fetch !== "function") return;
+  fetch(CREW_URL + (CREW_URL.indexOf("?") < 0 ? "?" : "&") + "t=" + Date.now(), { cache:"no-store" })
+    .then(r => r.ok ? r.json() : null)
+    .then(j => { if (applyCrew(j, "최신")) { sig = ""; render(true); } })
+    .catch(() => {});
+}
+
+/* ══ 그리기 ══ */
+const $ = id => document.getElementById(id);
+function el(tag, cls, text){
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+function clear(n){ while (n.firstChild) n.removeChild(n.firstChild); }
+
+function shiftCard(kind, team, dk, live, nth, noteDate){
+  const isDay = kind === "day";
+  const c = el("div", "card " + kind + (live ? " live" : " off"));
+  const hd = el("div", "chd");
+  hd.appendChild(el("span", "ckind", isDay ? "주간근무" : "야간근무"));
+  hd.appendChild(el("span", "cteam", team + "조"));
+  const ld = el("span", "clead");
+  ld.appendChild(el("small", null, "교대조장"));
+  ld.appendChild(document.createTextNode(leaderOf(team, dk) || "미등록"));
+  hd.appendChild(ld);
+  const tm = el("div", "ctime");
+  tm.appendChild(el("span", null, isDay ? "08:00 – 20:00" : "20:00 – 08:00"));
+  const bg = el("span", "badge");
+  if (live) bg.appendChild(el("span", "dot"));
+  bg.appendChild(document.createTextNode(live ? "근무 중 · " + nth + "일차" : nth + "일차"));
+  tm.appendChild(bg);
+  if (noteDate){
+    const q = partsOfKey(noteDate);
+    const nb = el("span", "badge");
+    nb.style.borderColor = "var(--line-3)";
+    nb.style.color = "var(--fg-2)";
+    nb.textContent = (q.m+1) + "/" + q.d + " 명단";
+    tm.appendChild(nb);
+  }
+  hd.appendChild(tm);
+  c.appendChild(hd);
+
+  const ps = el("div", "plants");
+  for (const p of PLANTS){
+    const list = membersOf(team, p, dk);
+    const col = el("div", "pl");
+    const h = el("div", "plh");
+    h.appendChild(el("b", null, p + "공장"));
+    h.appendChild(el("i", null, list.length ? list.length + "명" : "0명"));
+    col.appendChild(h);
+    const ul = el("ul");
+    if (list.length) list.forEach((n,i) => ul.appendChild(el("li", i === 0 ? "bd" : null, n)));
+    else ul.appendChild(el("li", "none", "미등록"));
+    col.appendChild(ul);
+    ps.appendChild(col);
+  }
+  c.appendChild(ps);
+  return c;
+}
+
+function renderRoster(dk, dayTeam, nightTeam){
+  const box = $("roster");
+  clear(box);
+  box.appendChild(el("div", "rtitle", "전체 조 명단"));
+  for (const t of TEAMS){
+    const on = (t === dayTeam) || (t === nightTeam);
+    const cls = t === dayTeam ? " day on" : (t === nightTeam ? " night on" : "");
+    const w = el("div", "rteam" + cls);
+    const hd = el("div", "rhd");
+    hd.appendChild(el("span", "rt", t + "조"));
+    hd.appendChild(el("span", "rld", (leaderOf(t, dk) || "미등록") + " · " + countOf(t, dk) + "명"));
+    hd.appendChild(el("span", "rst", t === dayTeam ? "주간" : t === nightTeam ? "야간" : "휴무"));
+    w.appendChild(hd);
+    const bd = el("div", "rbody");
+    for (const p of PLANTS){
+      const list = membersOf(t, p, dk);
+      const r = el("div", "rrow");
+      r.appendChild(el("span", "k", p + "공장"));
+      r.appendChild(el("span", "v", list.length ? list.join(" · ") : "미등록"));
+      bd.appendChild(r);
+    }
+    w.appendChild(bd);
+    box.appendChild(w);
+  }
+  const sf = el("div", null);
+  sf.id = "staff";
+  sf.appendChild(el("b", null, "상근"));
+  sf.appendChild(el("span", null, STAFF.length ? STAFF.join(" · ") : "없음"));
+  box.appendChild(sf);
+}
+
+function renderCal(tKey){
+  const box = $("cal");
+  clear(box);
+  const hd = el("div", null); hd.id = "calhd";
+  const start = tKey - 3 * DAY;
+  const a = partsOfKey(start), b = partsOfKey(start + 13 * DAY);
+  hd.appendChild(el("b", null, "앞으로 2주"));
+  hd.appendChild(el("i", null,
+    (a.m+1) + "." + a.d + " – " + (b.m+1) + "." + b.d));
+  const nx = nextSwitch();
+  if (nx){
+    const p = partsOfKey(nx.key);
+    const d = Math.round((nx.key - tKey) / DAY);
+    hd.appendChild(el("i", null, "· 명단 개편 " + (p.m+1) + "/" + p.d + (d > 0 ? " (D-" + d + ")" : "")));
+  }
+  box.appendChild(hd);
+  const g = el("div", null); g.id = "calgrid";
+  for (let i = 0; i < 14; i++){
+    const k = start + i * DAY, p = partsOfKey(k), s = shiftOf(k);
+    const cell = el("div", "cd" + (p.dow === 0 ? " sun" : p.dow === 6 ? " sat" : "") +
+      (k === tKey ? " now" : "") + (nx && k === nx.key ? " sw" : ""));
+    cell.appendChild(el("div", "dw", DOW[p.dow]));
+    cell.appendChild(el("div", "dd", String(p.d)));
+    const tt = el("div", "tt");
+    tt.appendChild(el("span", "d", s.day));
+    tt.appendChild(el("span", "n", s.night));
+    cell.appendChild(tt);
+    g.appendChild(cell);
+  }
+  box.appendChild(g);
+}
+
+let sig = "";
+function render(force){
+  const now = Date.now();
+  const cur = currentShift(now);
+  const p = kstParts(now);
+  const tKey = cur.tKey;
+  const dayS = shiftOf(tKey);
+  const nightKey = cur.dawn ? tKey - DAY : tKey;
+  const nightS = shiftOf(nightKey);
+
+  // ── 매초 바뀌는 것 ──
+  $("clock").innerHTML = "";
+  $("clock").appendChild(document.createTextNode(pad2(p.h)));
+  $("clock").appendChild(el("span", "c", ":"));
+  $("clock").appendChild(document.createTextNode(pad2(p.mi)));
+  const sc = el("span", null, pad2(p.s)); sc.id = "sec";
+  $("clock").appendChild(sc);
+
+  const left = Math.max(0, cur.to - now);
+  const hh = Math.floor(left / 3600000), mm = Math.floor(left % 3600000 / 60000), ss = Math.floor(left % 60000 / 1000);
+  $("tleft").innerHTML = "";
+  $("tleft").appendChild(document.createTextNode("교대까지 "));
+  $("tleft").appendChild(el("b", null, hh + ":" + pad2(mm) + ":" + pad2(ss)));
+
+  const span = cur.to - cur.from;
+  const pct = span > 0 ? Math.min(100, Math.max(0, (now - cur.from) / span * 100)) : 0;
+  $("barfill").style.width = pct + "%";
+  $("barcap").textContent = (cur.kind === "day" ? "08:00 – 20:00" : "20:00 – 08:00") +
+    "  ·  " + Math.round(pct) + "%";
+
+  // 주간/야간에 따라 분위기 색을 바꾼다
+  const root = document.documentElement;
+  root.style.setProperty("--accent", cur.kind === "day" ? "var(--day)" : "var(--night)");
+  root.style.setProperty("--accent-bg", cur.kind === "day" ? "var(--day-bg)" : "var(--night-bg)");
+  root.style.setProperty("--accent-edge", cur.kind === "day" ? "var(--day-edge)" : "var(--night-edge)");
+  $("nowtext").textContent = cur.team + "조 " + (cur.kind === "day" ? "주간" : "야간") +
+    (cur.dawn ? " (어제 20:00 시작)" : "");
+
+  // ── 날짜·명단이 바뀔 때만 다시 그리는 것 ──
+  const key = [tKey, nightKey, cur.kind, SOURCE,
+               JSON.stringify(crewsAt(tKey)), JSON.stringify(crewsAt(nightKey)), STAFF.join()].join("|");
+  if (!force && key === sig) return;
+  sig = key;
+
+  $("today").textContent = p.y + "년 " + (p.m+1) + "월 " + p.d + "일 " + DOW[p.dow] + "요일";
+
+  const nowBox = $("now");
+  clear(nowBox);
+  nowBox.appendChild(shiftCard("day", dayS.day, tKey, cur.kind === "day", dayS.nth));
+  // 새벽에 명단이 막 바뀌었다면 야간 카드가 어제 명단임을 밝힌다
+  const differs = JSON.stringify(crewsAt(nightKey)) !== JSON.stringify(crewsAt(tKey));
+  nowBox.appendChild(shiftCard("night", nightS.night, nightKey, cur.kind === "night", nightS.nth,
+                               differs ? nightKey : null));
+
+  renderRoster(tKey, dayS.day, nightS.night);
+  renderCal(tKey);
+
+  $("srcnote").textContent = "명단 " + SOURCE;
+  const nx = nextSwitch();
+  $("swnote").textContent = nx
+    ? (() => { const q = partsOfKey(nx.key);
+               return q.y + "." + (q.m+1) + "." + q.d + " 부터 새 명단 (D-" +
+                      Math.round((nx.key - tKey)/DAY) + ")"; })()
+    : "";
+  $("sep").hidden = !nx;
+}
+
+/* ══ 시작 ══ */
+(function init(){
+  const root = document.documentElement;
+  // 왼쪽 아이콘 자리. 윈도우 기본 아이콘 칸은 약 76px 너비다.
+  root.style.setProperty("--gutter", Math.round(ICONS * 76) + "px");
+  root.style.setProperty("--u", (window.innerHeight / 100 * SCALE) + "px");
+  if (CALM) document.body.classList.add("calm");
+
+  const bg = Q.get("bg");
+  if (bg){
+    const img = new Image();
+    img.onload = function(){
+      $("bgimg").style.backgroundImage = "url(" + JSON.stringify(bg).slice(1,-1) + ")";
+      $("bgimg").classList.add("on");
+      $("bgdim").style.opacity = String(DIM);
+    };
+    img.src = bg;
+  }
+
+  loadCached();
+  render(true);
+  fetchCrew();
+  setInterval(render, 1000);
+  setInterval(fetchCrew, 30 * 60000);       // 30분마다 명단 확인
+  window.addEventListener("resize", function(){
+    root.style.setProperty("--u", (window.innerHeight / 100 * SCALE) + "px");
+  });
+  // 화면이 다시 보일 때 한 번 맞춘다 (절전에서 돌아온 경우)
+  document.addEventListener("visibilitychange", function(){
+    if (!document.hidden){ sig = ""; render(true); fetchCrew(); }
+  });
+})();
+</script>
+</body>
+</html>

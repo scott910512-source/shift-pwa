@@ -253,9 +253,26 @@ if (!wjRe.test(wjSrc)) throw new Error('widget.js 에서 FALLBACK 블록을 찾�
 fs.writeFileSync(wj, swapBlock(wjSrc.replace(wjRe, wjLines.join('\n')),
   /\/\/ SCHED:START[\s\S]*?\/\/ SCHED:END/, wjSchedBlock(finalSched), 'widget.js'), 'utf8');
 
+// desktop/live.html (움직이는 바탕화면) 의 내장 명단도 같이 맞춘다.
+// widget.js 와 같은 모양이라 위에서 만든 블록을 그대로 쓴다.
+const lv = path.join(root, 'desktop', 'live.html');
+if (fs.existsSync(lv)) {
+  let lvSrc = fs.readFileSync(lv, 'utf8');
+  lvSrc = swapBlock(lvSrc, /\/\/ FALLBACK:START[\s\S]*?\/\/ FALLBACK:END/, wjLines.join('\n'), 'live.html');
+  lvSrc = swapBlock(lvSrc, /\/\/ SCHED:START[\s\S]*?\/\/ SCHED:END/, wjSchedBlock(finalSched), 'live.html');
+  const staffBlock = [
+    '// STAFF:START — tools/sync-crew.js 가 자동으로 고쳐 쓴다. 손으로 고치지 말 것.',
+    'const STAFF_FALLBACK = ' + JSON.stringify(finalStaff) + ';',
+    '// STAFF:END'
+  ].join('\n');
+  lvSrc = swapBlock(lvSrc, /\/\/ STAFF:START[\s\S]*?\/\/ STAFF:END/, staffBlock, 'live.html');
+  fs.writeFileSync(lv, lvSrc, 'utf8');
+}
+
 const total = Object.keys(finalCrews).reduce((n, t) =>
   n + Object.keys(finalCrews[t].factories).reduce((m, p) => m + finalCrews[t].factories[p].length, 0), 0);
-const what = fromJson ? 'app.js + wallpaper.py + widget.js' : 'crew.json + wallpaper.py + widget.js';
+const what = (fromJson ? 'app.js' : 'crew.json') + ' + wallpaper.py + widget.js' +
+  (fs.existsSync(lv) ? ' + live.html' : '');
 const when = finalSched.map(e => e.from).join(', ');
 console.log(`${what} 갱신 완료 — seedVersion ${finalVersion}, 조장 ${Object.keys(finalCrews).length}명, 조원 ${total}명, 상근 ${finalStaff.length}명` +
   (finalSched.length ? `, 적용 예정 ${finalSched.length}건 (${when})` : ''));
