@@ -73,7 +73,7 @@
      명단을 바꿔 배포할 때는 SEED_VERSION 을, 공지를 바꿀 때는
      NOTICES 만 고치고 sw.js 의 CACHE_VERSION 을 올린다. */
 
-  var SEED_VERSION = 12;
+  var SEED_VERSION = 13;
 
   function seedCrews() {
     // 조직도 기준. 각 공장 안의 순서는 Board → Field 1 → Field 2 → Field 3.
@@ -84,7 +84,7 @@
       A: {
         leader: '노용수',
         factories: {
-          '1': ['곽대력', '송상현', '문정중'],
+          '1': ['곽대력', '송상헌', '문정중'],
           '2': ['하형만', '박성현', '진영욱'],
           '3': ['심민제', '민경찬', '구태현', '여형진']
         }
